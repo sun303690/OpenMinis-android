@@ -230,6 +230,9 @@ class MinisApp : Application(), ImageLoaderFactory {
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
+        // L1 hardening: verify APK signature against the build-time whitelist
+        // before any app singleton runs; kills the process on mismatch.
+        com.openminis.app.security.SignatureGuard.verify(base)
         // T283: install ACRA before any app-level singleton runs so a crash
         // anywhere from onCreate forward is captured. CrashFileSender
         // (registered via META-INF/services/org.acra.sender.ReportSenderFactory)

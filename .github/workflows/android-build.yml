@@ -33,6 +33,21 @@ jobs:
         with:
           go-version: '1.25'
 
+      - name: Fix a stable debug keystore (stable signature fingerprint)
+        run: |
+          KS="${HOME}/.android/debug.keystore"
+          mkdir -p "${HOME}/.android"
+          if [ ! -f "$KS" ]; then
+            keytool -genkeypair -keystore "$KS" -storepass android -keypass android \
+              -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          # 指纹写进 GITHUB_ENV 供后续步骤展示/校验
+          FP=$(keytool -list -v -keystore "$KS" -storepass android -alias androiddebugkey \
+                 | grep 'SHA256:' | head -1 | sed 's/.*SHA256: *//;s/://g' | tr 'A-F' 'a-f')
+          echo "SIGNATURE_FP=$FP" >> "$GITHUB_ENV"
+          echo "debug keystore fingerprint: $FP"
+
       - name: Build PRoot (native deps)
         run: ./deps/build_proot.sh
 
@@ -75,6 +90,17 @@ jobs:
         run: |
           cp src/android/app/provider-customization.properties.example \
              src/android/app/provider-customization.properties
+
+      - name: Encrypt sensitive assets (L2)
+        env:
+          OPENMINIS_ASSET_KEY: ${{ secrets.ASSET_ENCRYPTION_KEY }}
+        run: |
+          pip install cryptography 2>/dev/null || pip3 install cryptography || true
+          python3 scripts/encrypt_assets.py \
+            --root src/android/app/src/main/assets/default_mount \
+            --out  src/android/app/src/main/assets/enc
+          echo "enc/ manifest:"
+          cat src/android/app/src/main/assets/enc/manifest.json | head -40
 
       - name: Gradle assembleRelease
         working-directory: src/android
