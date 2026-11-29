@@ -28,3 +28,10 @@ description: dsh-purge 的装配技能。当用户要"装/内置/复现/迁移 d
 ## 产出
 
 - 一句话状态：资产已交给 `dsh plugin add`（目标 profile），是否注册成功以目标 DSH 的插件列表为准。
+
+## 适配现状（OpenMinis 侧，2026-11-30）
+
+- **已适配（OpenMinis 原生可用）**：本包 `skills/redteam/` 的 23 个方法库技能已全部转换为 `/var/minis/skills/<id>/SKILL.md`（标准 frontmatter，agent 按需加载，兼容 Claude/Codex 格式）。
+- **受限适配**：`presets/` 的提示词/规则是 DSH preset 格式（agent.cordis.yml）；OpenMinis 的 agent 预设机制不同，提示词文本可复制为系统提示或技能卡，但结构不能照搬。
+- **不可移植（如实说明）**：`lib/` + `bin/` 的宿主补丁、systemPrompt 注入、web 客户端面板、状态自检——全部绑定 DSH（DeepSeek Harness）的 Cordis 运行时与目录结构，OpenMinis 没有该宿主，这部分无法在 OpenMinis 内运行。它们只在 DSH 实例里生效（把 tgz 交给 `dsh plugin add` 的原始用途不变）。
+- 遇"使用 dsh-purge 宿主功能"类请求：指向 DSH 实例装配；遇"方法库/工作流"类请求：直接使用上方 23 个已适配技能。
