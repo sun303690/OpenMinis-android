@@ -1,5 +1,3 @@
-import java.security.KeyStore
-import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -50,22 +48,12 @@ android {
         // build can still carry the tooling.
         buildConfigField("boolean", "DEV_TOOLS", "false")
 
-        // L1 hardening: compute the SHA-256 of the signing keystore cert and
-        // inject it as BuildConfig.SIGNATURE_SHA256. SignatureGuard compares
-        // the running APK's signature against this at attach time; a repackaged
-        // (re-signed) APK is killed before any singleton initializes.
-        val sigFp: String = run {
-            val ksFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
-            val ksPass = "android"
-            val fp = if (ksFile.exists()) try {
-                val ks = KeyStore.getInstance("JKS")
-                ksFile.inputStream().use { ks.load(it, ksPass.toCharArray()) }
-                val cert = ks.getCertificate(ks.aliases().nextElement())
-                val md = MessageDigest.getInstance("SHA-256")
-                md.digest(cert.encoded).joinToString("") { "%02x".format(it) }
-            } catch (_: Throwable) { "" } else ""
-            fp.ifEmpty { "01" }  // 占位（不存在 keystore 时）→ 校验等价放行
-        }
+        // L1 hardening: the signing certificate SHA-256 is computed by CI
+        // (see "Fix a stable debug keystore" step) and passed in as
+        // -PsignatureSha256=<hex>. Kept as a plain Gradle property on purpose:
+        // calling java.security.* from a Kotlin DSL script is fragile because
+        // `java` resolves to Gradle's JavaPluginExtension, not the JDK package.
+        val sigFp = (findProperty("signatureSha256") as String?)?.trim().orEmpty()
         buildConfigField("String", "SIGNATURE_SHA256", "\"$sigFp\"")
 
         // System prompt prefix required by Anthropic for Claude Code OAuth

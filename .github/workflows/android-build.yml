@@ -104,7 +104,12 @@ jobs:
 
       - name: Gradle assembleRelease
         working-directory: src/android
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          # L1: hand the keystore fingerprint to the build so
+          # BuildConfig.SIGNATURE_SHA256 is populated (empty = guard disabled).
+          echo "signature fingerprint: ${SIGNATURE_FP:-<empty>}"
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace \
+            -PsignatureSha256="${SIGNATURE_FP:-}"
 
       - name: List APKs
         run: find src/android/app/build/outputs -name '*.apk' -printf '%p %s\n'
