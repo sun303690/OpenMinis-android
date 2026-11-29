@@ -44,17 +44,13 @@ jobs:
           fetch-depth: 1
 
       - name: Install aarch64 musl cross toolchain
-        run: |
-          curl -fSL -o musl-cross.tgz https://musl.cc/aarch64-linux-musl-cross.tgz
-          tar xzf musl-cross.tgz
-          echo "$(pwd)/aarch64-linux-musl-cross/bin" >> "$GITHUB_PATH"
-          echo "CC_aarch64_unknown_linux_musl=$(pwd)/aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(pwd)/aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc" >> "$GITHUB_ENV"
-          aarch64-linux-musl-gcc --version | head -1
+        uses: taiki-e/setup-cross-toolchain-action@v1
+        with:
+          target: aarch64-unknown-linux-musl
+          toolchain: stable
 
       - name: Build craft-anything CLI (aarch64 musl static)
         run: |
-          rustup target add aarch64-unknown-linux-musl
           cargo build --release --manifest-path craft-anything/Cargo.toml --target aarch64-unknown-linux-musl -p craft-anything-cli
           mkdir -p src/android/app/src/main/assets/craft-anything
           cp craft-anything/target/aarch64-unknown-linux-musl/release/craft-anything-cli src/android/app/src/main/assets/craft-anything/
