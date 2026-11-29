@@ -35,14 +35,16 @@ object SignatureGuard {
         val pm = context.packageManager
         val pkg = context.packageName
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val sc = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
-            val certs = if (sc.hasMultipleSigners()) sc.signingCertificateHistory
-                        else sc.signingCertificateHistory
+            val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            val sc = info.signingInfo ?: return null
+            val certs: Array<android.content.pm.Signature> =
+                if (sc.hasMultipleSigners()) sc.apkContentsSigners
+                else sc.signingCertificateHistory
             certs.firstOrNull()?.let { sha256(it.toByteArray()) }
         } else {
             @Suppress("DEPRECATION")
             pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
-                .signatures.firstOrNull()?.let { sha256(it.toByteArray()) }
+                .signatures?.firstOrNull()?.let { sha256(it.toByteArray()) }
         }
     } catch (_: Throwable) { null }
 
