@@ -1,0 +1,4 @@
+craft-anything CLI 由 CI 交叉编译（aarch64-unknown-linux-musl，静态）后落到:
+assets/craft-anything/craft-anything-cli
+App 首启/覆盖时由 prepare_android_sandbox.sh 与构建流程拷入此目录，
+并注册进 /var/minis/mcp-servers/servers.json（见 craft-anything-seed README）。

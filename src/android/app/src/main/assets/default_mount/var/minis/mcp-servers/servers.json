@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "craft-anything": {
+      "command": "/usr/local/bin/craft-anything-cli",
+      "args": ["mcp", "--restricted", "--project", "/var/minis/craft-anything"],
+      "enabled": false,
+      "note": "Craft Anything reverse-engineering engine (323 tools). Enable to give the agent code-deep inspection and rebuild."
+    }
+  }
+}

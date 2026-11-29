@@ -36,6 +36,24 @@ jobs:
       - name: Build PRoot (native deps)
         run: ./deps/build_proot.sh
 
+      - name: Check out craft-anything
+        uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-anything
+          path: craft-anything
+          fetch-depth: 1
+
+      - name: Build craft-anything CLI (aarch64 musl static)
+        run: |
+          rustup target add aarch64-unknown-linux-musl
+          cargo build --release --manifest-path craft-anything/Cargo.toml --target aarch64-unknown-linux-musl -p craft-anything-cli
+          mkdir -p src/android/app/src/main/assets/craft-anything
+          cp craft-anything/target/aarch64-unknown-linux-musl/release/craft-anything-cli src/android/app/src/main/assets/craft-anything/
+      - name: Verify dsh-purge asset (built-in)
+        run: |
+          test -f src/android/app/src/main/assets/default_mount/opt/dsh-purge/dsh-purge-community-1.7.25.tgz
+          echo "dsh-purge built-in asset present"
+
       - name: Prepare Alpine rootfs assets
         run: ./scripts/prepare_android_sandbox.sh
 
