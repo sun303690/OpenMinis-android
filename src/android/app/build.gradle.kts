@@ -1,3 +1,5 @@
+import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -56,10 +58,10 @@ android {
             val ksFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
             val ksPass = "android"
             val fp = if (ksFile.exists()) try {
-                val ks = java.security.KeyStore.getInstance("JKS")
+                val ks = KeyStore.getInstance("JKS")
                 ksFile.inputStream().use { ks.load(it, ksPass.toCharArray()) }
                 val cert = ks.getCertificate(ks.aliases().nextElement())
-                val md = java.security.MessageDigest.getInstance("SHA-256")
+                val md = MessageDigest.getInstance("SHA-256")
                 md.digest(cert.encoded).joinToString("") { "%02x".format(it) }
             } catch (_: Throwable) { "" } else ""
             fp.ifEmpty { "01" }  // 占位（不存在 keystore 时）→ 校验等价放行
