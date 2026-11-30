@@ -1,0 +1,89 @@
+#!/bin/sh
+# minis-skill-add — 从内置技能库按需启用一条技能。
+#
+# 技能库位于 /var/minis/skills-library/（alice_skills.zip + INDEX.json，共 956 条）。
+# 库里的技能【不会】自动进 skills 目录，因此不会挤占 system prompt 的 20 个槽位。
+# 这条命令把指定的那一条解压到 /var/minis/skills/<id>/，App 下次扫描即识别。
+#
+# 用法：
+#   minis-skill-add --list [关键词]     列出/搜索库内技能
+#   minis-skill-add <id>                启用一条
+#   minis-skill-add --remove <id>       弃用（从 skills 目录删除，库内保留）
+#   minis-skill-add --enabled           列出当前已启用的技能
+set -e
+LIB=/var/minis/skills-library
+ZIP="$LIB/alice_skills.zip"
+IDX="$LIB/INDEX.json"
+DEST=/var/minis/skills
+
+if [ ! -f "$ZIP" ]; then
+    echo "技能库缺失: $ZIP" >&2
+    exit 1
+fi
+
+PY=$(command -v python3 || true)
+if [ -z "$PY" ]; then
+    echo "需要 python3（Alpine 沙箱自带）" >&2
+    exit 1
+fi
+
+case "${1:-}" in
+  --list|"")
+        "$PY" - "$IDX" "${2:-}" <<'PYEOF'
+import json,sys
+idx, kw = sys.argv[1], (sys.argv[2] if len(sys.argv)>2 else "").lower()
+d = json.load(open(idx, encoding="utf-8"))
+hits = [x for x in d if not kw or kw in x["id"].lower() or kw in x["desc"].lower()]
+print(f"库内 {len(d)} 条，匹配 {len(hits)} 条\n")
+for x in hits[:80]:
+    print(f"{x['id']:36} {x['desc'][:72]}")
+if len(hits) > 80:
+    print(f"\n... 还有 {len(hits)-80} 条，收窄关键词")
+print("\n启用: minis-skill-add <id>")
+PYEOF
+        ;;
+  --enabled)
+        echo "已启用（$DEST）:"
+        ls -1 "$DEST" 2>/dev/null | grep -v '^\.' | sed 's/^/  /'
+        ;;
+  --remove)
+        [ -n "${2:-}" ] || { echo "用法: minis-skill-add --remove <id>" >&2; exit 2; }
+        rm -rf "$DEST/$2"
+        echo "已弃用: $2（库内仍保留，可再次启用）"
+        ;;
+  -h|--help)
+        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+        ;;
+  *)
+        ID="$1"
+        "$PY" - "$IDX" "$ID" <<'PYEOF' || exit 3
+import json,sys
+idx, want = sys.argv[1], sys.argv[2]
+d = json.load(open(idx, encoding="utf-8"))
+if not any(x["id"] == want for x in d):
+    print(f"库里没有 {want}。用 minis-skill-add --list 关键词 搜索。", file=sys.stderr)
+    sys.exit(3)
+PYEOF
+        mkdir -p "$DEST"
+        "$PY" - "$ZIP" "$ID" "$DEST" <<'PYEOF'
+import sys, zipfile, os
+zp, sid, dest = sys.argv[1], sys.argv[2], sys.argv[3]
+prefix = sid + "/"
+with zipfile.ZipFile(zp) as z:
+    members = [n for n in z.namelist() if n.startswith(prefix)]
+    if not members:
+        print("压缩包内无此技能: " + sid, file=sys.stderr); sys.exit(4)
+    for n in members:
+        rel = n[len(prefix):]
+        if not rel or rel.endswith("/"): continue
+        if ".." in rel.split("/"): continue
+        t = os.path.join(dest, sid, rel)
+        os.makedirs(os.path.dirname(t), exist_ok=True)
+        with open(t, "wb") as f:
+            f.write(z.read(n))
+print(f"已启用: {sid}  ({len(members)} 个文件)")
+print(f"路径: {dest}/{sid}/SKILL.md")
+print("App 下次扫描（进 Skills 设置页或重开对话）即识别。")
+PYEOF
+        ;;
+esac
