@@ -128,6 +128,7 @@ fun ProviderConfig.toSnapshot(
                         else jsonForBlobs.encodeToString(ModelOverrides.serializer(), e.overrides),
                     isCustom = if (e.isCustom) 1 else 0,
                     isHidden = if (e.isHidden) 1 else 0,
+                    isSelected = if (e.isSelected) 1 else 0,
                     sortOrder = idx,
                     userModifiedAt = e.userModifiedAt,
                 )
@@ -262,6 +263,7 @@ fun ProviderConfigSnapshot.toProviderConfig(jsonForBlobs: Json): ProviderConfig 
             overrides = overrides,
             isCustom = row.isCustom != 0,
             isHidden = row.isHidden != 0,
+            isSelected = row.isSelected != 0,
             uuid = row.id,
             userModifiedAt = row.userModifiedAt,
         )

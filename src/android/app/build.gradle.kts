@@ -1,4 +1,6 @@
 import java.util.Properties
+import java.util.zip.GZIPInputStream
+import java.io.File
 
 plugins {
     id("com.android.application")
@@ -36,8 +38,8 @@ android {
         applicationId = "com.openminis.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.15"
+        versionCode = 49
+        versionName = "1.15.14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -47,14 +49,6 @@ android {
         // `release`. Kept separate from BuildConfig.DEBUG so a non-debuggable
         // build can still carry the tooling.
         buildConfigField("boolean", "DEV_TOOLS", "false")
-
-        // L1 hardening: the signing certificate SHA-256 is computed by CI
-        // (see "Fix a stable debug keystore" step) and passed in as
-        // -PsignatureSha256=<hex>. Kept as a plain Gradle property on purpose:
-        // calling java.security.* from a Kotlin DSL script is fragile because
-        // `java` resolves to Gradle's JavaPluginExtension, not the JDK package.
-        val sigFp = (findProperty("signatureSha256") as String?)?.trim().orEmpty()
-        buildConfigField("String", "SIGNATURE_SHA256", "\"$sigFp\"")
 
         // System prompt prefix required by Anthropic for Claude Code OAuth
         // credentials. Empty in the public mirror (see provider-customization.properties).
@@ -300,6 +294,90 @@ val copyBashismRules by tasks.registering(Copy::class) {
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }
     .configureEach { dependsOn(copyBashismRules) }
 tasks.named("preBuild") { dependsOn(copyBashismRules) }
+
+// [FIX-261106-sandbox-assets] The Alpine rootfs is a BUNDLED asset, never a
+// runtime download: RootfsManager.installIfNeeded() opens
+// assets/alpine-minirootfs.tar.gz (or the AAPT-un-gzipped .tar) and extracts
+// it into filesDir/alpine-rootfs. The file is .gitignore'd (too big for git)
+// and is supposed to be staged by scripts/prepare_android_sandbox.sh BEFORE a
+// build. Staging it manually is easy to forget — the APK then still builds
+// GREEN, but on every fresh install every shell command fails with
+// "Error: alpine-minirootfs.tar" (see BUILDING.md "app starts but the shell
+// does not"). That exact regression shipped from 1.15.1 through 1.15.11.
+//
+// Guard rail: verify both sandbox assets before any build, auto-fetch the
+// rootfs from the SAME official Alpine CDN / version (3.21.3 aarch64) as the
+// prepare script when it is absent or corrupt, and fail loudly with the exact
+// remedy if that also fails. No network access happens when the asset is
+// already present, so a prepared tree still builds fully offline.
+val verifySandboxAssets by tasks.registering {
+    val assetsDir = layout.projectDirectory.dir("src/main/assets")
+    val rootfsFile = assetsDir.file("alpine-minirootfs.tar.gz").asFile
+    val prootFile = assetsDir.file("proot-aarch64").asFile
+    // Single source of truth for the CDN URL / Alpine version: the very script
+    // BUILDING.md tells you to run. No duplicated version string to drift.
+    val prepareScript = rootProject.file("../../scripts/prepare_android_sandbox.sh")
+    // Deliberately NO outputs: this must run on EVERY build so a truncated or
+    // corrupt rootfs is caught too. Local-only check — no network when healthy.
+    // NOTE: `java.*` fully-qualified names do not resolve in Gradle Kotlin DSL
+    // (`java` is shadowed by the project's java extension) — use the explicit
+    // imports at the top of this file instead.
+    doLast {
+        if (!prootFile.isFile || prootFile.length() < 100_000L) {
+            throw GradleException(
+                "PRoot binary missing or empty at ${prootFile.absolutePath}. " +
+                    "Build it from source with ./deps/build_proot.sh (see BUILDING.md). " +
+                    "Without it the packaged shell cannot start."
+            )
+        }
+        val minBytes = 3_000_000L // Alpine 3.21.3 aarch64 minirootfs is ~3.85 MB
+        fun healthy(f: File): Boolean {
+            if (!f.isFile || f.length() < minBytes) return false
+            // Cheap integrity check: a valid gzip stream header. AAPT un-gzips
+            // this asset into .tar at packaging time, so a bad gzip would ship
+            // a broken rootfs that only fails at runtime.
+            return try {
+                GZIPInputStream(f.inputStream()).use { it.read() >= 0 }
+            } catch (_: Exception) { false }
+        }
+        if (healthy(rootfsFile)) {
+            logger.lifecycle("[sandbox] rootfs OK (${rootfsFile.length()} bytes)")
+        } else {
+            // A truncated download left by an earlier failed build must not let
+            // the prepare script's "already exists" fast path skip the re-fetch.
+            if (rootfsFile.exists()) {
+                logger.lifecycle("[sandbox] rootfs incomplete/corrupt — re-fetching")
+                rootfsFile.delete()
+            }
+            if (!prepareScript.isFile) {
+                throw GradleException(
+                    "Alpine rootfs asset missing and scripts/prepare_android_sandbox.sh " +
+                        "not found. Place alpine-minirootfs-3.21.3-aarch64.tar.gz at " +
+                        "${rootfsFile.absolutePath} manually, then rebuild."
+                )
+            }
+            logger.lifecycle("[sandbox] rootfs missing — running ${prepareScript.name}")
+            val proc = ProcessBuilder("bash", prepareScript.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val log = proc.inputStream.bufferedReader().readText()
+            val code = proc.waitFor()
+            logger.lifecycle(log.trim())
+            if (code != 0 || !healthy(rootfsFile)) {
+                throw GradleException(
+                    "Alpine rootfs could not be staged automatically (script exit $code). " +
+                        "Run ./scripts/prepare_android_sandbox.sh manually, then rebuild. " +
+                        "A green build WITHOUT this asset produces an APK whose shell " +
+                        "fails on every fresh install with 'Error: alpine-minirootfs.tar'."
+                )
+            }
+            logger.lifecycle("[sandbox] rootfs staged (${rootfsFile.length()} bytes)")
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(verifySandboxAssets) }
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }
+    .configureEach { dependsOn(verifySandboxAssets) }
 
 // [T-android-debugserver-skill] Stage the debug-server skill + an Android
 // reference client into the DEBUG-ONLY asset source set, so the debug server

@@ -254,7 +254,6 @@
     <string name="soul_section_preview">プレビュー</string>
     <string name="soul_section_identity">アイデンティティ</string>
     <string name="soul_section_personality">人格プロンプト</string>
-    <string name="soul_personality_footer">SOUL.md の Markdown 本文として編集します。文字数の上限は言語に応じて変わり、中国語なら 1600 文字以内、英語なら 1000 語以内です（本文の主要言語によってどちらの基準を使うかが決まります）。上限を超えた本文は保存時に拒否され、プロンプト生成時にも無視されます。</string>
     <string name="soul_field_name">名前</string>
     <string name="soul_field_style">スタイル</string>
     <string name="soul_field_lang">言語</string>
@@ -264,10 +263,8 @@
     <string name="soul_body_placeholder">エージェントの話し方、考え方、振る舞いを記述してください…</string>
     <string name="soul_length_indicator">%1$d 文字</string>
     <string name="soul_count_zero">0 文字</string>
-    <string name="soul_count_chars">%1$d / %2$d 文字</string>
-    <string name="soul_count_words">%1$d / %2$d 語</string>
-    <string name="soul_over_limit_chinese">上限超過：%1$d / %2$d 文字。中国語は %2$d 文字以内、英語は %3$d 語以内です。</string>
-    <string name="soul_over_limit_english">上限超過：%1$d / %2$d 語。中国語は %3$d 文字以内、英語は %2$d 語以内です。</string>
+    <string name="soul_count_chars">%1$d 文字</string>
+    <string name="soul_count_words">%1$d 語</string>
     <string name="soul_save">保存</string>
     <string name="soul_cancel">キャンセル</string>
     <string name="soul_ok">OK</string>

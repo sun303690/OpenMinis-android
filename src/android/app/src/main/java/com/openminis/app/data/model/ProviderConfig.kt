@@ -457,6 +457,22 @@ data class ModelEntry(
     val overrides: ModelOverrides = ModelOverrides(),
     val isCustom: Boolean = false,
     val isHidden: Boolean = false,
+    /**
+     * [T-android-model-selection] Whether the user has opted this model INTO the
+     * usable set. Models the user has not checked are fetched and stored (so a
+     * refresh never loses them) but are NOT offered in pickers, auto-selection,
+     * model groups or agent loop — exactly the "勾选后才用" behaviour.
+     *
+     * Default semantics differ by origin:
+     *  - a model DISCOVERED by a refresh / first-seed starts as `false` (the
+     *    provider lists hundreds; the user checks the few they want);
+     *  - a CUSTOM model the user created is `true` (they asked for it
+     *    specifically), as is any entry carried forward from a config that
+     *    predates this field (see [com.openminis.app.data.repository.ProviderRepository]
+     *    — a missing key decodes to `true` so existing setups keep working).
+     */
+    @SerialName("isSelected")
+    val isSelected: Boolean = false,
     val uuid: String = UUID.randomUUID().toString(),
     /** [T-android-provider-iso8601-wire] See ProviderInstance.createdAt — iOS
      *  `ModelEntry.userModifiedAt` is a `Date?` decoded with `.iso8601`. */
@@ -571,7 +587,7 @@ data class ModelEntry(
 
     /** True when this entry carries user intent beyond API-reported defaults. */
     val isUserModified: Boolean
-        get() = isCustom || isHidden || !overrides.isEmpty
+        get() = isCustom || isHidden || isSelected || !overrides.isEmpty
 }
 
 @Serializable

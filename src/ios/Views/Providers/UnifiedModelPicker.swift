@@ -358,6 +358,12 @@ struct UnifiedModelPicker: View {
         let prefs = config.effectivePreferModality
         var pool = store.modelEntries.filter { entry in
             guard !entry.isHidden else { return false }
+            // [T-model-selection] Only models the user actually checked in the
+            // provider screen are routable. The picker is the "which model do I
+            // use" surface (chat header, agent-loop add, group add), so it must
+            // not offer models the user chose not to enable — those would route
+            // onto a model they didn't pick.
+            guard entry.isSelected else { return false }
             guard store.instance(for: entry.providerInstanceId)?.isEnabled == true else { return false }
             guard let prefs, !prefs.isEmpty else { return true }
             return matchesPreference(entry.model.capabilities.supportedModalities, prefs: prefs)

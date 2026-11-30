@@ -49,20 +49,3 @@ fi
 echo ""
 echo "Assets ready in: $ASSETS_DIR"
 ls -lh "$ASSETS_DIR"
-
-install_craft_anything() {
-    # craft-anything 集成（OpenMinis-craft-anything 方案）
-    # CI 里先把 src/build/craft-anything-cli 交叉编译为 aarch64-musl 静态版，
-    # 目标路径：assets/craft-anything/craft-anything-cli
-    mkdir -p "$ASSETS_DIR/craft-anything"
-    if [ -f "$ASSETS_DIR/craft-anything/craft-anything-cli" ]; then
-        echo "✓ craft-anything CLI already staged: $ASSETS_DIR/craft-anything/craft-anything-cli"
-    else
-        echo "✗ craft-anything CLI not staged. Build it first:"
-        echo "    cd craft-anything && cargo build --release --target aarch64-unknown-linux-musl"
-        echo "    cp target/aarch64-unknown-linux-musl/release/craft-anything-cli \\"
-        echo "       $ASSETS_DIR/craft-anything/craft-anything-cli"
-        echo "  (CI does this automatically; local builds skip and warn.)"
-    fi
-}
-install_craft_anything

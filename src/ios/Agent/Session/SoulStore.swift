@@ -77,8 +77,25 @@ enum SoulIconImage {
     /// app-container UUID changes that make absolute paths worthless.
     static let sidecarName = "SOUL.icon.png"
 
-    /// True when `value` names the sidecar file rather than holding bytes.
-    static func isSidecarRef(_ s: String) -> Bool { s == sidecarName }
+    /// [T-soul-multi-persona] Per-persona sidecar name. The legacy persona
+    /// (SOUL.md) keeps `SOUL.icon.png` so a build predating multi-persona — and
+    /// every existing backup / sync payload — still resolves its icon; every
+    /// other persona gets `<id>.icon.png` beside its own `.md`.
+    static func sidecarName(for personaId: String) -> String {
+        personaId == SoulPersona.legacyId ? sidecarName : "\(personaId).icon.png"
+    }
+
+    /// True when `value` names a sidecar file rather than holding bytes.
+    ///
+    /// [T-soul-multi-persona] Matched by shape, not against one constant: each
+    /// persona has its own sidecar, so an equality test on `sidecarName` would
+    /// leave every non-legacy icon rendering as the literal text
+    /// "<uuid>.icon.png". Still restricted to a bare `*.icon.png` name — no
+    /// path separators — so the value can never be a path.
+    static func isSidecarRef(_ s: String) -> Bool {
+        guard s.hasSuffix(".icon.png") else { return false }
+        return !s.contains("/") && !s.contains("\\")
+    }
 
     /// Raw PNG bytes behind a stored data URI, or nil if not a data URI.
     static func pngData(from dataURI: String) -> Data? {
@@ -515,8 +532,8 @@ struct SoulMetadata: Equatable {
     /// load-bearing: `identitySection()` builds the system prompt from a
     /// fixed whitelist (`name` / `style` / body) and never serializes
     /// frontmatter wholesale, so a ~20 KB data URI here costs zero prompt
-    /// tokens. Putting it in the body would both burn context and count
-    /// against the body length limit.
+    /// tokens. Putting it in the body would both burn context and inflate
+    /// the body size hint.
     var icon: String
 
     /// The icon shown in every UI surface (chat bubble header, Soul
@@ -597,6 +614,12 @@ enum SoulMDParser {
             if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 {
                 value = String(value.dropFirst().dropLast())
             }
+            // [T-soul-frontmatter-one-line] Undo `escape`'s control-character
+            // encoding. Without this a round-trip was lossy in one direction:
+            // a name or style containing a newline was written as the two
+            // characters \n (so the frontmatter stayed one line), but read back
+            // as a literal backslash-n.
+            value = Self.unescape(value)
             switch key {
             case "name":  if !value.isEmpty { meta.name = value }
             case "emoji": if !value.isEmpty { meta.emoji = value }
@@ -647,27 +670,411 @@ enum SoulMDParser {
         return out
     }
 
-    private static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\", with: "\\\\")
-         .replacingOccurrences(of: "\"", with: "\\\"")
+    // MARK: - [T-soul-frontmatter-one-line] Value escaping
+    //
+    // The frontmatter is line-oriented YAML: one `key: "value"` per line, and
+    // `parse` splits on "\n" to find the closing `---`. A value containing a
+    // raw newline therefore breaks the format in two different ways — it
+    // truncates the value at the line break, and the remainder is misread as
+    // body text (or, worse, as another frontmatter key).
+    //
+    // So every value is escaped to a SINGLE LINE on write and unescaped on
+    // read. This is the same contract as JSON's string escapes, deliberately
+    // restricted to the characters that can break a line-oriented file.
+
+    /// Encode `s` so it can never contain a line break or an unescaped quote.
+    static func escape(_ s: String) -> String {
+        var out = ""
+        out.reserveCapacity(s.count)
+        for ch in s {
+            switch ch {
+            case "\\": out += "\\\\"
+            case "\"": out += "\\\""
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            default: out.append(ch)
+            }
+        }
+        return out
+    }
+
+    /// Inverse of `escape`. An unrecognised escape (`\q`) is kept verbatim
+    /// (backslash + q) rather than dropped, so a value authored by hand in a
+    /// text editor survives a read-modify-write unchanged.
+    static func unescape(_ s: String) -> String {
+        var out = ""
+        out.reserveCapacity(s.count)
+        var i = s.startIndex
+        while i < s.endIndex {
+            let ch = s[i]
+            if ch == "\\", let next = s.index(i, offsetBy: 1, limitedBy: s.endIndex),
+               next < s.endIndex {
+                let after = s.index(after: i)
+                switch s[after] {
+                case "n": out += "\n"; i = s.index(after: after); continue
+                case "r": out += "\r"; i = s.index(after: after); continue
+                case "t": out += "\t"; i = s.index(after: after); continue
+                case "\\": out += "\\"; i = s.index(after: after); continue
+                case "\"": out += "\""; i = s.index(after: after); continue
+                default: break
+                }
+            }
+            out.append(ch)
+            i = s.index(after: i)
+        }
+        return out
     }
 }
 
-/// Result of a SOUL.md body length check. The hard limit depends on what
-/// language the body is written in — Chinese / Japanese / Korean text is
-/// information-dense per character so the cap is in grapheme clusters,
-/// while English / other Latin-alphabet text is capped by word count.
+/// [T-soul-no-limit] One named personality: a Soul document plus the stable
+/// id a session binds to.
 ///
-/// Mirrors `SoulStore.isOverLimit(_:)`. The associated value carries the
-/// observed token count and the matching cap so callers can surface a
-/// precise "your body is N / max M" message.
-enum SoulBodyLimitCheck: Equatable {
-    case ok
-    case overLimit(count: Int, cap: Int)
+/// `id` is what persists. It is NOT an index into an array and NOT derived
+/// from `name`, so renaming a persona never breaks a session that already
+/// picked it, and a persona deleted on one screen cannot silently re-bind
+/// another persona's sessions to the wrong identity.
+struct SoulPersona: Identifiable, Equatable {
+    /// The id of the persona that predates multi-persona: the one stored in
+    /// SOUL.md, and the one the iCloud `SoulV2` record `recordId="soul"`
+    /// already carries. It is fixed forever — an install upgrading from a
+    /// single-SOUL build must find its personality here, unchanged, and the
+    /// sync layer must keep recognising it.
+    static let legacyId = "soul"
 
-    var isOverLimit: Bool {
-        if case .ok = self { return false }
+    var id: String
+    var metadata: SoulMetadata
+    var body: String
+
+    var name: String { metadata.name }
+    /// What every UI surface shows: the persona's own icon, or the sparkle.
+    var displayIcon: String { metadata.displayIcon }
+    var isLegacyDefault: Bool { id == Self.legacyId }
+
+    /// Display name that is never empty — a persona with a blank `name` would
+    /// otherwise render as a zero-width row in a picker.
+    var displayName: String {
+        let n = metadata.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? SoulMetadata.default.name : n
+    }
+
+    var file: SoulFile {
+        get { SoulFile(metadata: metadata, body: body) }
+        set { metadata = newValue.metadata; body = newValue.body }
+    }
+
+    init(id: String, metadata: SoulMetadata, body: String) {
+        self.id = id
+        self.metadata = metadata
+        self.body = body
+    }
+
+    init(id: String, file: SoulFile) {
+        self.init(id: id, metadata: file.metadata, body: file.body)
+    }
+}
+
+// MARK: - [T-soul-multi-persona] The persona collection
+//
+// Storage shape, and why:
+//
+//   <memory>/SOUL.md                 the DEFAULT persona. Untouched in
+//                                    format and location, because it is what
+//                                    the pre-multi-persona build wrote, what
+//                                    `minis-config soul.*` edits, what the
+//                                    backup exporter/importer already carries,
+//                                    and what iCloud syncs as
+//                                    SoulV2 recordId="soul".
+//   <memory>/SOUL.icon.png           its icon sidecar (existing).
+//   <memory>/souls/<id>.md           every ADDITIONAL persona, same frontmatter
+//                                    + body format.
+//   <memory>/souls/<id>.icon.png     its icon sidecar.
+//   <memory>/souls/index.json        { defaultId, order } — which persona is
+//                                    the default and the display order.
+//
+// SYNC SCOPE, stated plainly because it is a real limitation: only the
+// default persona travels over iCloud (SoulV2 recordId "soul", as before).
+// Additional personas are LOCAL. Shipping them would mean either a new
+// CloudKit record type (a schema change every existing peer would have to
+// understand, and which an OLD peer would read as "no such type" — i.e. it
+// would keep working but silently not receive them) or stuffing N documents
+// into the one `contentMarkdown` field, which would break the single-document
+// contract old peers rely on and corrupt the LWW comparison. Both are worse
+// than "local, and honestly labelled local"; a persona that claims to be
+// synced and isn't is the one failure mode that must never ship. They ARE
+// included in local backup/restore, which is the reliable local path.
+enum SoulPersonaStore {
+
+    private static let logger = AppLogger(category: "Soul")
+
+    /// Directory holding every non-default persona. Lives beside SOUL.md so
+    /// one copy call (`exportMemory`) carries the whole collection.
+    static var directoryURL: URL {
+        AIChatViewModel.minisMemoryPersistentDir
+            .appendingPathComponent("souls", isDirectory: true)
+    }
+
+    static var indexURL: URL {
+        directoryURL.appendingPathComponent("index.json")
+    }
+
+    /// The persisted bits that are not derivable from the files themselves.
+    struct Index: Codable {
+        var defaultId: String = SoulPersona.legacyId
+        var order: [String] = [SoulPersona.legacyId]
+    }
+
+    // MARK: Read
+
+    /// Every persona, default first then `Index.order`, then any file the index
+    /// does not know about (a persona synced in by backup, or written before
+    /// the index was updated) appended so nothing is ever hidden.
+    ///
+    /// The legacy persona ALWAYS comes back: if SOUL.md is missing it is
+    /// synthesised from `.default` metadata, which is exactly what a fresh
+    /// install should show — one persona, named Minis.
+    static func loadAll() -> [SoulPersona] {
+        let fm = FileManager.default
+        var personas: [SoulPersona] = []
+
+        let legacyFile = SoulStore.load() ?? SoulFile(metadata: .default, body: "")
+        personas.append(SoulPersona(id: SoulPersona.legacyId, file: legacyFile))
+
+        let names = (try? fm.contentsOfDirectory(atPath: directoryURL.path)) ?? []
+        for name in names where name.hasSuffix(".md") {
+            let id = String(name.dropLast(3))
+            guard !id.isEmpty, id != SoulPersona.legacyId else { continue }
+            let url = directoryURL.appendingPathComponent(name)
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                  let data = try? Data(contentsOf: url),
+                  let text = String(data: data, encoding: .utf8) else { continue }
+            var file = SoulMDParser.parse(text)
+            file.metadata.icon = SoulStore.resolveIconForRead(file.metadata.icon, personaId: id)
+            personas.append(SoulPersona(id: id, file: file))
+        }
+
+        let index = loadIndex()
+        let rank = Dictionary(uniqueKeysWithValues: index.order.enumerated().map { ($1, $0) })
+        return personas.sorted { a, b in
+            if a.isLegacyDefault != b.isLegacyDefault { return a.isLegacyDefault }
+            let ra = rank[a.id] ?? Int.max
+            let rb = rank[b.id] ?? Int.max
+            if ra != rb { return ra < rb }
+            return a.id < b.id
+        }
+    }
+
+    static func loadIndex() -> Index {
+        guard let data = try? Data(contentsOf: indexURL),
+              let idx = try? JSONDecoder().decode(Index.self, from: data) else {
+            return Index()
+        }
+        var out = idx
+        // A default that no longer exists would make every lookup silently
+        // fall back and every "Set as default" write do nothing.
+        if out.defaultId.isEmpty { out.defaultId = SoulPersona.legacyId }
+        if !out.order.contains(out.defaultId) { out.order.insert(out.defaultId, at: 0) }
+        return out
+    }
+
+    static func saveIndex(_ index: Index) {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        guard let data = try? JSONEncoder().encode(index) else { return }
+        try? data.write(to: indexURL, options: .atomic)
+    }
+
+    /// The id used whenever a session has no binding, or has a binding to a
+    /// persona that no longer exists.
+    static func defaultId() -> String {
+        let idx = loadIndex()
+        let all = loadAll()
+        if all.contains(where: { $0.id == idx.defaultId }) { return idx.defaultId }
+        // The recorded default is gone (deleted, or a backup restored onto a
+        // device that never had it). Fall back to the legacy persona, which by
+        // construction always exists.
+        return SoulPersona.legacyId
+    }
+
+    /// Resolve a possibly-nil, possibly-stale id to a persona that exists.
+    ///
+    /// This is the ONLY place the "nil / deleted id → default" rule lives, so
+    /// a session bound to a persona the user deleted keeps working instead of
+    /// rendering an empty prompt or trapping on a nil lookup.
+    static func resolved(id: String?) -> SoulPersona {
+        guard let id, !id.isEmpty else { return persona(id: defaultId()) ?? fallback }
+        return persona(id: id) ?? persona(id: defaultId()) ?? fallback
+    }
+
+    static func persona(id: String) -> SoulPersona? {
+        loadAll().first { $0.id == id }
+    }
+
+    /// Last-resort persona. Only reachable if the memory directory itself is
+    /// unreadable, in which case the system prompt still needs *something*.
+    private static var fallback: SoulPersona {
+        SoulPersona(id: SoulPersona.legacyId, file: SoulFile(metadata: .default, body: ""))
+    }
+
+    // MARK: Mutate
+
+    /// Create a new persona with a fresh stable id. Names do not have to be
+    /// unique — two "Work" personas are allowed and are told apart by their
+    /// (unique-prefixed) name in the list only after the user renames one, so
+    /// the new one is given a distinct starting name instead.
+    @discardableResult
+    static func add(named name: String) -> SoulPersona {
+        let all = loadAll()
+        let base = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let display = base.isEmpty ? nextUntitledName(among: all) : base
+        var metadata = SoulMetadata.default
+        metadata.name = display
+        let persona = SoulPersona(id: newId(), metadata: metadata, body: "")
+        save(persona)
+        var index = loadIndex()
+        index.order.append(persona.id)
+        saveIndex(index)
+        return persona
+    }
+
+    private static func nextUntitledName(among all: [SoulPersona]) -> String {
+        let used = Set(all.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) })
+        let base = AppLocalized("New Persona")
+        if !used.contains(base) { return base }
+        var n = 2
+        while used.contains("\(base) \(n)") { n += 1 }
+        return "\(base) \(n)"
+    }
+
+    private static func newId() -> String {
+        // Short but collision-free enough for a handful of personas, and
+        // readable in a filename / a debug dump. Not a bare UUID so the file
+        // listing stays legible.
+        "p-" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(12)
+    }
+
+    /// Persist one persona. The legacy persona goes through `SoulStore.save`,
+    /// which is what marks the SoulV2 record dirty — additional personas must
+    /// NOT take that path, or they would enqueue a dirty flag for a record
+    /// that does not carry them.
+    ///
+    /// Prefer `write(_:)` when the caller can show a reason; this Bool form
+    /// only logs.
+    @discardableResult
+    static func save(_ persona: SoulPersona) -> Bool {
+        do {
+            try write(persona)
+            return true
+        } catch {
+            logger.error("[Soul] failed to save persona \(persona.id): \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// Throwing form of `save(_:)` — same storage rules, but the failure
+    /// reaches the caller so the Settings page can show WHY the write failed
+    /// instead of a bare "Save failed".
+    static func write(_ persona: SoulPersona) throws {
+        guard !persona.id.isEmpty else { throw SoulPersonaError.emptyId }
+        if persona.isLegacyDefault {
+            try SoulStore.save(persona.file)
+            return
+        }
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        } catch {
+            throw SoulPersonaError.directoryFailed(error.localizedDescription)
+        }
+        // A data-URI icon is moved out of the frontmatter into a sidecar PNG
+        // (see `SoulStore.persistIconSidecar`), so the .md stays text-sized.
+        var onDisk = persona
+        onDisk.metadata.icon = SoulStore.persistIconSidecar(persona.metadata.icon,
+                                                            personaId: persona.id)
+        let url = directoryURL.appendingPathComponent("\(persona.id).md")
+        do {
+            try SoulMDParser.serialize(onDisk.file).data(using: .utf8)?.write(to: url, options: .atomic)
+        } catch {
+            throw SoulPersonaError.writeFailed(persona.id, error.localizedDescription)
+        }
+        var index = loadIndex()
+        if !index.order.contains(persona.id) { index.order.append(persona.id) }
+        if index.defaultId.isEmpty { index.defaultId = SoulPersona.legacyId }
+        saveIndex(index)
+    }
+
+    /// Make `id` the default persona. No-op when it does not exist.
+    static func setDefault(id: String) {
+        guard persona(id: id) != nil else { return }
+        var index = loadIndex()
+        index.defaultId = id
+        if !index.order.contains(id) { index.order.append(id) }
+        saveIndex(index)
+    }
+
+    /// Rename a persona. `name` is trimmed; an empty result is refused so a
+    /// persona can never end up with no label at all.
+    @discardableResult
+    static func rename(id: String, to name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var persona = persona(id: id) else { return false }
+        persona.metadata.name = trimmed
+        return save(persona)
+    }
+
+    /// Delete a persona, refusing to remove the last one.
+    ///
+    /// "At least one persona must remain" is enforced here rather than by
+    /// disabling the UI button, so every caller (UI, minis-config, a future
+    /// sync path) gets the same guarantee. Deleting the default first moves
+    /// the default to a surviving persona.
+    @discardableResult
+    static func delete(id: String) -> Bool {
+        let all = loadAll()
+        guard let victim = all.first(where: { $0.id == id }) else { return false }
+        // The legacy persona cannot be deleted as a FILE (it is SOUL.md, and
+        // old builds / sync / minis-config all expect it to exist); deleting
+        // it means resetting it to the default content.
+        if victim.isLegacyDefault {
+            guard all.count > 1 else { return false }
+            let reset = SoulMDParser.parse(SoulStore.defaultContent)
+            try? SoulStore.save(reset)
+        } else {
+            guard all.count > 1 else { return false }
+            let fm = FileManager.default
+            try? fm.removeItem(at: directoryURL.appendingPathComponent("\(id).md"))
+            try? fm.removeItem(at: directoryURL.appendingPathComponent(SoulIconImage.sidecarName(for: id)))
+        }
+        var index = loadIndex()
+        index.order.removeAll { $0 == id }
+        if index.defaultId == id {
+            index.defaultId = all.first(where: { $0.id != id })?.id ?? SoulPersona.legacyId
+        }
+        saveIndex(index)
         return true
+    }
+
+    /// Number of personas. Used by callers that need to know whether a delete
+    /// is legal before offering it.
+    static func count() -> Int { loadAll().count }
+}
+
+/// Why a persona write failed. `LocalizedError` so `error.localizedDescription`
+/// is a sentence the Settings page can put under the Save button.
+enum SoulPersonaError: LocalizedError {
+    case emptyId
+    case directoryFailed(String)
+    case writeFailed(String, String)
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyId:
+            return "The persona has no id."
+        case .directoryFailed(let reason):
+            return "Could not create the personas folder: \(reason)"
+        case .writeFailed(let id, let reason):
+            return "Could not write persona \(id): \(reason)"
+        }
     }
 }
 
@@ -701,9 +1108,21 @@ enum SoulStore {
     private static let iconLogger = AppLogger(category: "Soul")
 
     /// URL of the PNG sidecar holding the icon bytes.
+    ///
+    /// [T-soul-multi-persona] The legacy persona's sidecar sits next to
+    /// SOUL.md (unchanged — old builds, backup and sync all expect it
+    /// there); every other persona's sits in `souls/` beside its own `.md`.
     static var iconFileURL: URL {
-        AIChatViewModel.minisMemoryPersistentDir
-            .appendingPathComponent(SoulIconImage.sidecarName)
+        iconFileURL(for: SoulPersona.legacyId)
+    }
+
+    static func iconFileURL(for personaId: String) -> URL {
+        if personaId == SoulPersona.legacyId {
+            return AIChatViewModel.minisMemoryPersistentDir
+                .appendingPathComponent(SoulIconImage.sidecarName)
+        }
+        return SoulPersonaStore.directoryURL
+            .appendingPathComponent(SoulIconImage.sidecarName(for: personaId))
     }
 
     /// Resolve a parsed-from-disk `icon:` value into the in-memory form.
@@ -720,9 +1139,9 @@ enum SoulStore {
     /// never been set. Returning the raw filename instead would make
     /// `iconIsImage` false and render the literal text "SOUL.icon.png" in the
     /// chat header.
-    private static func resolveIconForRead(_ raw: String) -> String {
+    static func resolveIconForRead(_ raw: String, personaId: String = SoulPersona.legacyId) -> String {
         guard SoulIconImage.isSidecarRef(raw) else { return raw }
-        guard let data = try? Data(contentsOf: iconFileURL),
+        guard let data = try? Data(contentsOf: iconFileURL(for: personaId)),
               !data.isEmpty else { return "" }
         return SoulIconImage.dataURI(fromPNG: data)
     }
@@ -733,23 +1152,25 @@ enum SoulStore {
     /// Failing to write the PNG returns the data URI unchanged, so the icon
     /// falls back to being stored inline rather than being lost. A disk error
     /// here is not a reason to drop the user's avatar.
-    private static func persistIconSidecar(_ icon: String) -> String {
+    static func persistIconSidecar(_ icon: String,
+                                   personaId: String = SoulPersona.legacyId) -> String {
         let fm = FileManager.default
+        let target = iconFileURL(for: personaId)
         guard SoulIconImage.isDataURI(icon) else {
             // Emoji, empty, or already a sidecar ref: no image bytes to keep.
             // Remove a stale sidecar so clearing the icon doesn't leave an
             // orphan file that backup and sync would keep carrying around.
             if !SoulIconImage.isSidecarRef(icon) {
-                try? fm.removeItem(at: iconFileURL)
+                try? fm.removeItem(at: target)
             }
             return icon
         }
         guard let png = SoulIconImage.pngData(from: icon) else { return icon }
-        try? fm.createDirectory(at: iconFileURL.deletingLastPathComponent(),
+        try? fm.createDirectory(at: target.deletingLastPathComponent(),
                                 withIntermediateDirectories: true)
         do {
-            try png.write(to: iconFileURL, options: .atomic)
-            return SoulIconImage.sidecarName
+            try png.write(to: target, options: .atomic)
+            return SoulIconImage.sidecarName(for: personaId)
         } catch {
             iconLogger.error("[Soul] failed to write icon sidecar: \(error.localizedDescription)")
             return icon
@@ -768,11 +1189,27 @@ enum SoulStore {
         return SoulMDParser.serialize(f)
     }
 
-    // MARK: - Body length rules (unified token count)
+    // MARK: - Body length [T-soul-no-limit]
     //
-    // The personality body has a single hard cap of 2000 tokens, applied
-    // at every write surface (Settings UI Save button, minis-config writer,
-    // and the prompt-build-time fallback in `SystemPromptBuilder`).
+    // THERE IS NO LIMIT on the personality body. Not a token cap, not a
+    // character cap, not a byte cap — no write surface refuses content and no
+    // read surface drops any of it.
+    //
+    // The cap used to be 2000 tokens, enforced at three places: the Settings
+    // Save button (disabled), the `minis-config set soul.body` writer
+    // (rejected), and `SystemPromptBuilder.identitySection()` (fell back to an
+    // identity-only prompt). Each of those failed the user differently and
+    // none of them honestly: the first two refused to store what the user
+    // wrote, and the third silently shipped a prompt WITHOUT their persona
+    // while the Settings page still showed it as saved — the agent just
+    // stopped having a personality with no error anywhere. A persona is the
+    // one piece of the app the user authors in full; truncating or dropping it
+    // is never an acceptable failure mode. If it is long, it costs context —
+    // that is the user's call to make, and the count below is there so they
+    // can make it informed.
+    //
+    // What remains is a COUNT and a NON-BLOCKING hint; see
+    // `bodyTokenSoftHintThreshold`.
     //
     // Counting rules — see `tokenCount(_:)`:
     //   - Each CJK glyph or CJK punctuation mark = 1 token
@@ -781,7 +1218,10 @@ enum SoulStore {
     //
     // So "hello AB CD" with two CJK glyphs counts as 1 (hello) + 4 (A B C D) = 5.
 
-    static let bodyTokenLimit = 2000
+    /// Advisory only. Above this count the Settings page shows an amber note
+    /// that a long persona consumes context; Save stays enabled, minis-config
+    /// accepts the write, and the prompt carries the body in full.
+    static let bodyTokenSoftHintThreshold = 2000
 
     /// Count tokens in [body] under the unified rule. Empty / whitespace
     /// returns 0. CJK glyphs/punctuation count one-per-character; non-CJK
@@ -804,15 +1244,12 @@ enum SoulStore {
         return count
     }
 
-    /// Classify [body] under the unified 2000-token rule. Empty /
-    /// whitespace-only bodies always return `.ok`.
-    static func isOverLimit(_ body: String) -> SoulBodyLimitCheck {
+    /// True when the body is long enough to be worth mentioning to the user.
+    /// Never used to gate a write or to trim a read.
+    static func isLongBody(_ body: String) -> Bool {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .ok }
-        let count = tokenCount(trimmed)
-        return count > Self.bodyTokenLimit
-            ? .overLimit(count: count, cap: Self.bodyTokenLimit)
-            : .ok
+        guard !trimmed.isEmpty else { return false }
+        return tokenCount(trimmed) > bodyTokenSoftHintThreshold
     }
 
     /// CJK punctuation that the user perceives as a character — full-width
@@ -1028,8 +1465,6 @@ extension Notification.Name {
 
 enum SystemPromptBuilder {
 
-    private static let logger = AppLogger(category: "Soul")
-
     /// The identity sentence template. `{name}` is substituted from the
     /// SOUL metadata. This wording is owned by the app — users never see
     /// it in the Personality editor, and it's stable so model-side
@@ -1061,11 +1496,20 @@ enum SystemPromptBuilder {
     ///     the user's latest message when it conflicts with anything here):
     ///     <body>
     ///
+    /// `personaId` is the persona the CURRENT session is bound to (nil =
+    /// "not chosen yet"). It is resolved, not trusted: a stale or deleted
+    /// id falls back to the default persona, so a chat opened after its
+    /// persona was deleted still gets a personality instead of an empty
+    /// one. [T-soul-multi-persona]
+    ///
     /// We never substitute a default body into the prompt — the identity
     /// sentence alone is the safe fallback when SOUL.md is missing or
     /// empty, matching pre-SOUL behavior.
-    static func identitySection() -> String {
-        let file = SoulStore.load()
+    static func identitySection(personaId: String? = nil) -> String {
+        let persona = SoulPersonaStore.resolved(id: personaId)
+        // Optional only so the "no body" branches below stay byte-identical
+        // to the single-persona behaviour they replaced.
+        let file: SoulFile? = persona.file
         let name: String = {
             let n = (file?.metadata.name ?? SoulMetadata.default.name)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1081,7 +1525,8 @@ enum SystemPromptBuilder {
         // changed. Always appended (with or without a personality body) so
         // the model never says "I can't change my personality". This hint
         // is system-owned text and is NOT counted against the user-facing
-        // SOUL body length limit (#356 / 500 EN words / 800 CN chars).
+        // SOUL body size hint (there is no longer a hard limit — see
+        // [T-soul-no-limit]).
         let soulEditHint =
             "---\n" +
             "SOUL.md fields (name / icon / style / lang / body) can be edited two ways:\n" +
@@ -1112,21 +1557,13 @@ enum SystemPromptBuilder {
             return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
         }
 
-        // Reject (NOT truncate) bodies that exceed the language-aware
-        // limit. Truncation silently dropped half the user's text and
-        // implied that "the agent still gets your character" when in
-        // practice it was missing context. Falling back to identity-only
-        // is the safer signal: the user notices the personality isn't
-        // taking effect, opens Settings, and sees the same red over-limit
-        // warning the Save button surfaces. Write paths already reject
-        // over-limit; this branch only triggers for an on-disk file that
-        // was written before this rule existed (or via shell / another
-        // device).
-        let check = SoulStore.isOverLimit(trimmed)
-        guard !check.isOverLimit else {
-            Self.logger.warning("[Soul] personality body is over the language-aware limit (\(check)) — falling back to identity-only system prompt.")
-            return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
-        }
+        // [T-soul-no-limit] There used to be a length gate here: an over-limit
+        // body was silently replaced by identity-only, so the user's
+        // personality vanished from the prompt with no error anywhere. The
+        // cap is gone (UI no longer disables Save, `minis-config` no longer
+        // rejects, and this fallback is gone). The body is injected verbatim
+        // however long it is; `SoulStore.isLongBody` only drives a soft,
+        // non-blocking hint in the editor.
 
         let personality = scrubInjections(trimmed)
 

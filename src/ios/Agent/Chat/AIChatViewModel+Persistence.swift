@@ -184,6 +184,12 @@ extension AIChatViewModel {
         offloadScanCache.removeAll()
         guard let sessionId else { return }
 
+        // [T-soul-multi-persona] Before anything else: the system prompt for
+        // this chat must come from THIS chat's persona. Doing it here (rather
+        // than lazily inside baseSystemPrompt) is what keeps a session switch
+        // from rendering one reply under the previous chat's persona.
+        await refreshSessionSoulId()
+
         let sinceAppear = (CFAbsoluteTimeGetCurrent() - Self.onAppearTimestamp) * 1000
         logger.info("[SessionLoad] loadSession START T+\(String(format: "%.0f", sinceAppear))ms session=\(sessionId) msgs=\(self.messages.count)")
 

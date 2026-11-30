@@ -76,6 +76,7 @@ fun ModelEntryDetailScreen(
     // default on a control with no empty state. See the save block below.
     var thinkingTouched by remember { mutableStateOf(false) }
     var isHidden by remember { mutableStateOf(entry.isHidden) }
+    var isSelected by remember { mutableStateOf(entry.isSelected) }
     var showQuickTest by remember { mutableStateOf(false) }
 
     // Modality state — derive from override-or-base so the toggles reflect
@@ -169,9 +170,9 @@ fun ModelEntryDetailScreen(
                         outputModalitiesTouched = outputModalitiesTouched,
                     )
                     val updated = if (entry.isCustom) {
-                        entry.copy(baseModel = baseModel.copy(id = modelId), overrides = newOverrides, isHidden = isHidden)
+                        entry.copy(baseModel = baseModel.copy(id = modelId), overrides = newOverrides, isHidden = isHidden, isSelected = isSelected)
                     } else {
-                        entry.copy(overrides = newOverrides, isHidden = isHidden)
+                        entry.copy(overrides = newOverrides, isHidden = isHidden, isSelected = isSelected)
                     }
                     providerRepository.updateEntry(updated)
                     onBack()
@@ -262,6 +263,15 @@ fun ModelEntryDetailScreen(
             header = stringResource(R.string.model_entry_visibility),
             footer = stringResource(R.string.model_entry_hidden_models_won_t_appear_in_the_model_),
         ) {
+            // [T-android-model-selection] A model must be checked to be usable
+            // anywhere (picker / auto-select / groups / agent loop). Unchecked
+            // models stay in the list but are excluded from routing.
+            SettingsSwitchRow(
+                title = stringResource(R.string.model_entry_enabled_for_use),
+                checked = isSelected,
+                onCheckedChange = { isSelected = it },
+                showDivider = true,
+            )
             SettingsSwitchRow(
                 title = stringResource(R.string.model_entry_hidden),
                 checked = isHidden,

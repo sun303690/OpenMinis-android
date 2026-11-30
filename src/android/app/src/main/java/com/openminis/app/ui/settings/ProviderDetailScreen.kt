@@ -22,7 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Mic
@@ -34,6 +36,10 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +86,10 @@ import com.openminis.app.ui.components.MinisSmallOutlinedButton
 import com.openminis.app.ui.components.MinisSmallTextButton
 import com.openminis.app.ui.components.MinisTextButton
 import com.openminis.app.ui.components.SectionTextField
+import com.openminis.app.data.model.ModelEntry
+import com.openminis.app.ui.components.QuickTestKind
+import com.openminis.app.ui.components.performTest
+import com.openminis.app.ui.components.ModelSelfCheckSheet
 
 private const val TAG = "ProviderDetail"
 
@@ -155,9 +165,6 @@ fun ProviderDetailScreen(
                 ?: if (oauthConnected) OAUTH_CONNECTED_PLACEHOLDER else "",
         )
     }
-    var isEditingKey by remember { mutableStateOf(false) }
-    var editKeyValue by remember { mutableStateOf("") }
-    var keyVisible by remember { mutableStateOf(false) }
 
     var isEnabled by remember { mutableStateOf(instance.isEnabled) }
     var customBaseURL by remember { mutableStateOf(instance.customBaseURL ?: "") }
@@ -171,9 +178,26 @@ fun ProviderDetailScreen(
     // in the main list, dimmed, so a provider with many hidden ones buried the
     // models in use. They now live in a collapsible group at the bottom, the
     // same split as iOS ProviderInstanceDetailView.
-    val (visibleEntries, hiddenEntries) = entries.partition { !it.isHidden }
+    // [T-android-model-auto-sort] Within the visible list the models in use
+    // (checked) now rank FIRST and the unchecked ("已停用") ones sink to the
+    // bottom, so the useful part of a 40-model relay pool is not a scroll
+    // away. Stable sort: original catalog order is kept inside each group.
+    val (visibleRaw, hiddenEntries) = entries.partition { !it.isHidden }
+    val visibleEntries = visibleRaw.sortedWith(
+        compareByDescending<com.openminis.app.data.model.ModelEntry> { it.isSelected },
+    )
     var hiddenExpanded by remember(instanceId) { mutableStateOf(false) }
+    // [T-android-model-selection] Live checkbox count for the section header.
+    val selectedCount = entries.count { it.isSelected }
     var isRefreshing by remember { mutableStateOf(false) }
+    // [T-android-model-self-check] Entries to run the bulk "自检已选模型"
+    // sheet against; null = sheet closed.
+    var selfCheckEntries by remember { mutableStateOf<List<ModelEntry>?>(null) }
+    // [T-android-model-auto-check] The "自动检查可用模型" toggle, app-wide and
+    // persisted per device (ModelAutoCheckPrefs).
+    var autoCheckEnabled by remember(instanceId) {
+        mutableStateOf(com.openminis.app.data.ModelAutoCheckPrefs.isEnabled(detailContext))
+    }
     // [T-codex-dynamic-discovery GH#319] Set when the Codex discovery endpoint
     // rejects the stored credential. Shown as a dialog rather than silently
     // leaving the old list on screen, which would read as a successful refresh
@@ -229,7 +253,7 @@ fun ProviderDetailScreen(
             footer = if (isOAuthProvider) {
                 "OAuth tokens are stored securely in encrypted storage."
             } else {
-                null
+                stringResource(R.string.provider_detail_key_pool_footer)
             },
         ) {
             SettingsCardBlock {
@@ -240,32 +264,31 @@ fun ProviderDetailScreen(
                         providerRepository = providerRepository,
                     )
                 } else {
-                    ApiKeyCredentialBlock(
-                        storedKey = storedKey,
-                        keyVisible = keyVisible,
-                        onToggleVisibility = { keyVisible = !keyVisible },
-                        isEditing = isEditingKey,
-                        editValue = editKeyValue,
-                        onEditValueChange = { editKeyValue = it },
-                        onBeginEdit = {
-                            isEditingKey = true
-                            editKeyValue = storedKey
-                        },
-                        onCancelEdit = {
-                            isEditingKey = false
-                            editKeyValue = ""
-                            keyVisible = false
-                        },
-                        onSave = {
-                            providerRepository.saveApiKey(instanceId, editKeyValue)
-                            // [T-android-provider-apikey-save-stale] Reflect the
-                            // just-saved value in UI state immediately rather than
-                            // re-reading the async-written prefs on recomposition.
-                            storedKey = editKeyValue
-                            AppLogger.info(TAG, "Saved API key for ${instance.id}")
-                            isEditingKey = false
-                            editKeyValue = ""
-                            keyVisible = false
+                    ApiKeyPoolBlock(
+                        instanceId = instanceId,
+                        providerRepository = providerRepository,
+                        onPrimaryKeyChanged = { storedKey = it },
+                        onAfterChange = {
+                            // [T-android-model-auto-check] A saved/changed key is
+                            // the moment the provider's real catalog becomes
+                            // reachable: fetch the list right away on the
+                            // repository scope (this screen may be popped at any
+                            // moment). With the auto-check toggle on, the same
+                            // hook probes every fetched model and auto-applies
+                            // availability to its checked state.
+                            val autoCheck = com.openminis.app.data.ModelAutoCheckPrefs.isEnabled(detailContext)
+                            providerRepository.triggerAsyncModelReconcile(
+                                instanceId,
+                                forceRefresh = true,
+                            ) { refreshed ->
+                                if (autoCheck) {
+                                    com.openminis.app.data.repository.ModelAutoChecker.checkAndApply(
+                                        detailContext,
+                                        providerRepository,
+                                        refreshed.id,
+                                    )
+                                }
+                            }
                         },
                     )
                 }
@@ -515,7 +538,7 @@ fun ProviderDetailScreen(
                                 }
                             },
                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
-                        ) { Text("Auto") }
+                        ) { Text(stringResource(R.string.common_auto)) }
                         SegmentedButton(
                             selected = mode == com.openminis.app.data.model.ImageEndpointMode.imagesGenerations,
                             onClick = {
@@ -530,7 +553,7 @@ fun ProviderDetailScreen(
                                 }
                             },
                             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
-                        ) { Text("Images API") }
+                        ) { Text(stringResource(R.string.provider_images_api)) }
                         SegmentedButton(
                             selected = mode == com.openminis.app.data.model.ImageEndpointMode.chatCompletions,
                             onClick = {
@@ -544,7 +567,7 @@ fun ProviderDetailScreen(
                                 }
                             },
                             shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
-                        ) { Text("Chat") }
+                        ) { Text(stringResource(R.string.provider_chat)) }
                     }
                 }
             }
@@ -600,10 +623,44 @@ fun ProviderDetailScreen(
         // ─── Thinking Rules [T-android-thinking-rules-phase2 §3] ─────
         ThinkingRulesSection(instance = instance, providerRepository = providerRepository)
 
-        // ─── Models ─────────────────────────────────────────────────
+            // ─── Models ─────────────────────────────────────────────────
         SettingsSection(
             header = stringResource(R.string.provider_detail_models_count_header, entries.size),
+            footer = stringResource(R.string.provider_detail_models_selection_footer, selectedCount),
         ) {
+            // [T-android-model-selection] Batch toggles + self-check live at the
+            // top of the models section so the user can opt models in/out in bulk
+            // before scrolling the (often long) list.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // [FIX-261105-batch-select-all] One batched read-modify-write
+                // instead of N full updateEntry() persistence cycles. With a
+                // few hundred models the old loop did O(N²) JSON/DB work and N
+                // synchronous SharedPreferences commits on the main thread,
+                // causing an ANR / OOM (reported as a crash) on "Select all".
+                // The single remaining write is also moved off the main thread.
+                MinisSmallOutlinedButton(onClick = {
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        providerRepository.setAllEntriesSelected(instanceId, true)
+                    }
+                }) { Text(stringResource(R.string.provider_detail_select_all)) }
+                Spacer(Modifier.width(8.dp))
+                MinisSmallOutlinedButton(onClick = {
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        providerRepository.setAllEntriesSelected(instanceId, false)
+                    }
+                }) { Text(stringResource(R.string.provider_detail_select_none)) }
+                Spacer(Modifier.weight(1f))
+                MinisSmallButton(
+                    onClick = { selfCheckEntries = entries.filter { it.isSelected } },
+                    enabled = selectedCount > 0,
+                ) { Text(stringResource(R.string.provider_detail_self_check_selected)) }
+            }
+            Spacer(Modifier.height(4.dp))
             // Refresh action sits as the first row, mirroring the iOS
             // tap-to-refresh affordance in the section header area.
             SettingsRow(
@@ -636,6 +693,17 @@ fun ProviderDetailScreen(
                                 // Refresh that returns a cached list is not one.
                                 refreshOutcome = providerRepository.refreshModels(instance, forceRefresh = true)
                                 AppLogger.info(TAG, "Refreshed models for ${instance.id}")
+                                // [T-android-model-auto-check] A manual Refresh
+                                // with the toggle on re-probes the fresh list and
+                                // auto-applies availability, exactly like the
+                                // fetches triggered by a key save or a sign-in.
+                                if (com.openminis.app.data.ModelAutoCheckPrefs.isEnabled(detailContext)) {
+                                    com.openminis.app.data.repository.ModelAutoChecker.checkAndApply(
+                                        detailContext,
+                                        providerRepository,
+                                        instance.id,
+                                    )
+                                }
                             } catch (e: com.openminis.app.data.repository.CodexDiscoveryAuthException) {
                                 AppLogger.warning(TAG, "Refresh rejected credential: ${e.message}")
                                 refreshAuthError = true
@@ -653,7 +721,25 @@ fun ProviderDetailScreen(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 },
-                showDivider = entries.isNotEmpty() || true,
+                showDivider = entries.isNotEmpty(),
+            )
+
+            // [T-android-model-auto-check] The auto-check toggle, right under
+            // Refresh: when on, every list fetch (key save / Refresh tap /
+            // OAuth sign-in) is followed by a real-provider probe of each
+            // visible model, and availability is auto-applied to the checked
+            // state — available stays/becomes checked, unavailable is
+            // unchecked. Off by default: the probe is a real request per model.
+            SettingsSwitchRow(
+                title = stringResource(R.string.provider_detail_auto_check_models),
+                subtitle = stringResource(R.string.provider_detail_auto_check_models_subtitle),
+                checked = autoCheckEnabled,
+                onCheckedChange = { on ->
+                    autoCheckEnabled = on
+                    com.openminis.app.data.ModelAutoCheckPrefs.setEnabled(detailContext, on)
+                    AppLogger.info(TAG, "Set modelAutoCheck=$on for ${instance.id}")
+                },
+                showDivider = entries.isNotEmpty(),
             )
 
             // One row for both lists, so a hidden row behaves exactly like a
@@ -726,12 +812,36 @@ fun ProviderDetailScreen(
                         // previously the chevron slid left/right per row and the
                         // column looked ragged. Icons right-align within the slot.
                         trailing = {
-                            Box(
-                                modifier = Modifier.width(72.dp),
-                                contentAlignment = Alignment.CenterEnd,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (hasBadge) {
-                                    ModalityIconsRow(inputModalities, outputModalities)
+                                // [T-android-model-selection] Per-model opt-in
+                                // checkbox. A model must be checked to be used;
+                                // tapping the box flips it without opening the
+                                // detail screen or the long-press menu.
+                                IconButton(
+                                    onClick = {
+                                        providerRepository.updateEntry(entry.copy(isSelected = !entry.isSelected))
+                                    },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        if (entry.isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                        contentDescription = stringResource(
+                                            if (entry.isSelected) R.string.provider_detail_deselect_model
+                                            else R.string.provider_detail_select_model,
+                                        ),
+                                        tint = if (entry.isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.width(28.dp),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    if (hasBadge) {
+                                        ModalityIconsRow(inputModalities, outputModalities)
+                                    }
                                 }
                             }
                         },
@@ -923,6 +1033,16 @@ fun ProviderDetailScreen(
             },
         )
     }
+
+    // 模型自检：用户手动触发，复用真实 provider 调用验证所选模型的可用性。
+    // 结果仅存在于本页面状态，不作为路由过滤条件。
+    selfCheckEntries?.let { entriesToCheck ->
+        ModelSelfCheckSheet(
+            entries = entriesToCheck,
+            providerRepository = providerRepository,
+            onDismiss = { selfCheckEntries = null },
+        )
+    }
 }
 
 // ─── Credential blocks ─────────────────────────────────────────────────────────
@@ -1030,7 +1150,21 @@ private fun OAuthCredentialBlock(
                     // Forced, so a cached discovery result cannot stand in for
                     // the new account's list. Repository scope: the user may
                     // leave this screen straight after signing in.
-                    providerRepository.triggerAsyncModelReconcile(instance.id, forceRefresh = true)
+                    providerRepository.triggerAsyncModelReconcile(
+                        instance.id,
+                        forceRefresh = true,
+                    ) { refreshed ->
+                        // [T-android-model-auto-check] Same auto-check hook as
+                        // the API-key save path: with the toggle on, probe the
+                        // freshly signed-in account's list and auto-apply.
+                        if (com.openminis.app.data.ModelAutoCheckPrefs.isEnabled(context)) {
+                            com.openminis.app.data.repository.ModelAutoChecker.checkAndApply(
+                                context,
+                                providerRepository,
+                                refreshed.id,
+                            )
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 // A cancelled sign-in (user backed out, screen left) is not
@@ -1195,73 +1329,246 @@ private fun OAuthProgressLine(
     }
 }
 
+/**
+ * [T-android-key-pool] API-key credential editor backed by a key POOL: the user
+ * can store several keys for one provider and the app rotates through them per
+ * request (sequential round-robin or random) via [ProviderRepository.resolvePoolKey].
+ * The first key is the "primary" and stays mirrored into the legacy single-key
+ * slot, so quota accounting, speech and export keep working unchanged.
+ */
 @Composable
-private fun ApiKeyCredentialBlock(
-    storedKey: String,
-    keyVisible: Boolean,
-    onToggleVisibility: () -> Unit,
-    isEditing: Boolean,
-    editValue: String,
-    onEditValueChange: (String) -> Unit,
-    onBeginEdit: () -> Unit,
-    onCancelEdit: () -> Unit,
-    onSave: () -> Unit,
+private fun ApiKeyPoolBlock(
+    instanceId: String,
+    providerRepository: ProviderRepository,
+    onPrimaryKeyChanged: (String) -> Unit,
+    onAfterChange: () -> Unit,
 ) {
-    if (isEditing) {
+    var pool by remember(instanceId) { mutableStateOf(providerRepository.getKeyPool(instanceId)) }
+    var mode by remember(instanceId) { mutableStateOf(providerRepository.getKeyPoolMode(instanceId)) }
+
+    // Per-row transient state.
+    var editingIndex by remember { mutableStateOf(-1) }
+    var draft by remember { mutableStateOf("") }
+    var draftVisible by remember { mutableStateOf(false) }
+
+    var addingNew by remember { mutableStateOf(false) }
+    var newKey by remember { mutableStateOf("") }
+    var newVisible by remember { mutableStateOf(false) }
+
+    fun persist(keys: List<String>, newMode: String = mode, runAfter: Boolean = true) {
+        providerRepository.saveKeyPool(instanceId, keys)
+        providerRepository.setKeyPoolMode(instanceId, newMode)
+        pool = providerRepository.getKeyPool(instanceId)
+        mode = providerRepository.getKeyPoolMode(instanceId)
+        onPrimaryKeyChanged(pool.firstOrNull() ?: "")
+        if (runAfter) onAfterChange()
+    }
+
+    if (pool.isEmpty()) {
+        // [FIX-261106-key-batch-paste] One field for BOTH a single key and a
+        // whole pasted batch. SectionTextField supports multiline; saveKeyPool
+        // already trims/filters/dedupes, so we only need to split the input.
         SectionTextField(
-            value = editValue,
-            onValueChange = onEditValueChange,
-            singleLine = true,
-            visualTransformation = if (keyVisible) {
-                VisualTransformation.None
-            } else {
-                PasswordVisualTransformation()
-            },
+            value = newKey,
+            onValueChange = { newKey = it },
+            singleLine = false,
+            maxLines = 6,
+            placeholder = stringResource(R.string.provider_detail_key_batch_hint),
+            visualTransformation = if (newVisible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
-                IconButton(onClick = onToggleVisibility) {
+                IconButton(onClick = { newVisible = !newVisible }) {
                     Icon(
-                        if (keyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = if (keyVisible) "Hide" else "Show",
+                        if (newVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = if (newVisible) "Hide" else "Show",
                     )
                 }
             },
             fieldModifier = Modifier.bringIntoViewOnFocus(),
         )
         Row(modifier = Modifier.padding(top = 8.dp)) {
-            // [T-android-settings-ui-md3] #4 + #12 Cancel is the SECONDARY action:
-            // a neutral outlined pill (onSurfaceVariant content/border), forming
-            // the standard MD3 outlined-vs-filled pair with the filled Save below.
-            // Previously a primary-teal text button — indistinguishable from Save.
-            MinisSmallOutlinedButton(
-                onClick = onCancelEdit,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            ) {
-                Text(stringResource(R.string.common_cancel))
+            MinisSmallButton(
+                onClick = {
+                    val batch = parseKeyBatch(newKey)
+                    if (batch.isNotEmpty()) {
+                        persist(batch)
+                        newKey = ""
+                        newVisible = false
+                    }
+                },
+                enabled = newKey.isNotBlank(),
+            ) { Text(stringResource(R.string.provider_detail_add_key)) }
+        }
+        return
+    }
+
+    Column {
+        pool.forEachIndexed { index, key ->
+            val isLast = index == pool.lastIndex
+            if (editingIndex == index) {
+                SectionTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    visualTransformation = if (draftVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { draftVisible = !draftVisible }) {
+                            Icon(
+                                if (draftVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (draftVisible) "Hide" else "Show",
+                            )
+                        }
+                    },
+                    fieldModifier = Modifier.bringIntoViewOnFocus(),
+                )
+                Row(modifier = Modifier.padding(top = 8.dp)) {
+                    MinisSmallOutlinedButton(
+                        onClick = {
+                            editingIndex = -1
+                            draft = ""
+                            draftVisible = false
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) { Text(stringResource(R.string.common_cancel)) }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    MinisSmallButton(
+                        onClick = {
+                            val updated = pool.toMutableList().also { it[index] = draft.trim() }
+                            persist(updated)
+                            editingIndex = -1
+                            draft = ""
+                            draftVisible = false
+                        },
+                        enabled = draft.isNotBlank(),
+                    ) { Text(stringResource(R.string.provider_detail_save_key)) }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                ) {
+                    if (pool.size > 1) {
+                        Text(
+                            "${index + 1}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                    }
+                    Text(
+                        text = if (index == 0) {
+                            stringResource(R.string.provider_detail_key_primary, maskedKey(key))
+                        } else {
+                            maskedKey(key)
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = {
+                        draft = key
+                        draftVisible = false
+                        editingIndex = index
+                    }) { Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.common_edit)) }
+                    IconButton(onClick = {
+                        if (pool.size == 1) {
+                            persist(emptyList())
+                        } else {
+                            persist(pool.toMutableList().also { it.removeAt(index) })
+                        }
+                    }) { Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.common_delete)) }
+                }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            MinisSmallButton(onClick = onSave, enabled = editValue.isNotBlank()) {
-                Text(stringResource(R.string.provider_detail_save_key))
+            if (!isLast) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             }
         }
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = if (keyVisible) storedKey else maskedKey(storedKey),
-                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.weight(1f),
+
+        // Add another key.
+        if (addingNew) {
+            Spacer(modifier = Modifier.height(8.dp))
+            // [FIX-261106-key-batch-paste] Same batch-capable field as the
+            // empty-pool branch — add one key OR paste a whole batch at once.
+            SectionTextField(
+                value = newKey,
+                onValueChange = { newKey = it },
+                singleLine = false,
+                maxLines = 6,
+                placeholder = stringResource(R.string.provider_detail_key_batch_hint),
+                visualTransformation = if (newVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { newVisible = !newVisible }) {
+                        Icon(
+                            if (newVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (newVisible) "Hide" else "Show",
+                        )
+                    }
+                },
+                fieldModifier = Modifier.bringIntoViewOnFocus(),
             )
-            IconButton(onClick = onToggleVisibility) {
-                Icon(
-                    if (keyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    contentDescription = if (keyVisible) "Hide" else "Show",
+            Row(modifier = Modifier.padding(top = 8.dp)) {
+                MinisSmallOutlinedButton(
+                    onClick = {
+                        addingNew = false
+                        newKey = ""
+                        newVisible = false
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) { Text(stringResource(R.string.common_cancel)) }
+                Spacer(modifier = Modifier.width(8.dp))
+                MinisSmallButton(
+                    onClick = {
+                        val batch = parseKeyBatch(newKey)
+                        if (batch.isNotEmpty()) {
+                            persist(pool + batch)
+                            addingNew = false
+                            newKey = ""
+                            newVisible = false
+                        }
+                    },
+                    enabled = newKey.isNotBlank(),
+                ) { Text(stringResource(R.string.provider_detail_add_key)) }
+            }
+        } else {
+            Spacer(modifier = Modifier.height(8.dp))
+            MinisSmallTextButton(onClick = { addingNew = true }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.provider_detail_add_key))
+                }
+            }
+        }
+
+        // Rotation mode (only meaningful with more than one key).
+        if (pool.size > 1) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                stringResource(R.string.provider_detail_key_pool_mode),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            SingleChoiceSegmentedButtonRow {
+                SegmentedButton(
+                    selected = mode == "sequential",
+                    onClick = { persist(pool, "sequential", runAfter = false) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    label = { Text(stringResource(R.string.provider_detail_key_pool_sequential)) },
+                )
+                SegmentedButton(
+                    selected = mode == "random",
+                    onClick = { persist(pool, "random", runAfter = false) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    label = { Text(stringResource(R.string.provider_detail_key_pool_random)) },
                 )
             }
-            MinisSmallTextButton(onClick = onBeginEdit) {
-                Text(stringResource(R.string.common_edit))
-            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.provider_detail_key_pool_mode_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -1270,6 +1577,17 @@ private fun maskedKey(key: String): String {
     if (key.length <= 10) return key.replace(Regex("."), "•")
     return key.take(6) + "..." + key.takeLast(4)
 }
+
+/**
+ * [FIX-261106-key-batch-paste] Accept one key OR a whole pasted batch.
+ * Splits on newlines / commas / semicolons — deliberately NOT on spaces, so a
+ * pasted `Bearer sk-...` stays intact. Trims and drops blanks; `saveKeyPool()`
+ * already dedupes, so repeated keys in one paste are harmless.
+ */
+private fun parseKeyBatch(raw: String): List<String> =
+    raw.split(Regex("[\\r\\n,;]+"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
 
 /**
  * Export the provider instance as JSON and hand it to the system share sheet
@@ -1377,7 +1695,7 @@ private fun ManualBearerTokenSection(
     if (hasToken) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Configured",
+                stringResource(R.string.provider_configured),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),

@@ -3,6 +3,12 @@ import PhotosUI
 
 /// Settings page for SOUL.md — Minis's persistent personality file.
 /// Lives between Skills and Memory in the Agent Runtime section.
+///
+/// [T-soul-multi-persona] The page edits ONE persona at a time out of a
+/// user-managed set. The persona stored in SOUL.md is always present (it is
+/// the one old builds, `minis-config` and iCloud already know about); every
+/// other persona lives in `<memory>/souls/<id>.md`. The picker at the top
+/// selects which one the identity / personality fields below edit.
 struct SoulSettingsView: View {
     @State private var name: String = SoulMetadata.default.name
     /// Raw emoji value loaded from SOUL.md. Not user-editable; preserved
@@ -26,6 +32,16 @@ struct SoulSettingsView: View {
     @State private var showRestoreConfirm: Bool = false
     @State private var showForceSyncDone: Bool = false
     @StateObject private var loadedRef = LoadedFileRef()
+
+    // [T-soul-multi-persona] The persona set, and which one is being edited.
+    @State private var personas: [SoulPersona] = []
+    @State private var selectedId: String = SoulPersona.legacyId
+    @State private var defaultId: String = SoulPersona.legacyId
+    @State private var renameTargetId: String? = nil
+    @State private var renameDraft: String = ""
+    @State private var deleteTargetId: String? = nil
+    @State private var showDeleteRefused: Bool = false
+
     /// Mirrors `SyncV2Bootstrap.isEnabled` so the Force iCloud Sync row
     /// shows / hides reactively when the user toggles iCloud sync in
     /// Settings. Same pattern as SkillDetailView (#440 / 3a4fe546).
@@ -43,6 +59,23 @@ struct SoulSettingsView: View {
         Form {
             Section {
                 previewCard
+            }
+
+            // [T-soul-multi-persona] Persona management.
+            Section {
+                personaRows
+                Button {
+                    let p = SoulPersonaStore.add(named: "")
+                    refreshPersonas()
+                    selectedId = p.id
+                    loadPersona(p.id)
+                } label: {
+                    Label(AppLocalized("Add Persona"), systemImage: "plus")
+                }
+            } header: {
+                Text(AppLocalized("Personas"))
+            } footer: {
+                Text(AppLocalized("Each chat can use its own persona. Only the default persona syncs over iCloud; the others stay on this device."))
             }
 
             Section(AppLocalized("Identity")) {
@@ -75,7 +108,7 @@ struct SoulSettingsView: View {
                 Button(role: .destructive) {
                     showRestoreConfirm = true
                 } label: {
-                    Label(AppLocalized("Restore Default"), systemImage: "arrow.uturn.backward")
+                    Label(AppLocalized("Restore Default Content"), systemImage: "arrow.uturn.backward")
                 }
 
                 // Force iCloud Sync — re-marks SOUL.md dirty and asks
@@ -112,8 +145,11 @@ struct SoulSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                // [T-soul-no-limit] Save is gated ONLY on "something changed".
+                // There used to be a second condition here (`isBodyOverLimit`)
+                // that silently refused to store a long personality.
                 Button(AppLocalized("Save")) { save() }
-                    .disabled(!isDirty || isBodyOverLimit)
+                    .disabled(!isDirty)
             }
         }
         .onAppear(perform: reload)
@@ -122,13 +158,36 @@ struct SoulSettingsView: View {
         // rect renders as a popover anchored to the screen's top edge
         // on regular-width size classes.
         .alert(
-            AppLocalized("Restore Default"),
+            AppLocalized("Restore Default Content"),
             isPresented: $showRestoreConfirm
         ) {
-            Button(AppLocalized("Restore Default"), role: .destructive, action: restoreDefault)
+            Button(AppLocalized("Restore Default Content"), role: .destructive, action: restoreDefault)
             Button(AppLocalized("Cancel"), role: .cancel) {}
         } message: {
             Text(AppLocalized("Restore default SOUL.md? Your current personality will be replaced."))
+        }
+        // [T-soul-multi-persona] Rename + delete confirmation.
+        .alert(AppLocalized("Rename Persona"), isPresented: Binding(
+            get: { renameTargetId != nil },
+            set: { if !$0 { renameTargetId = nil } }
+        )) {
+            TextField(AppLocalized("Name"), text: $renameDraft)
+            Button(AppLocalized("Cancel"), role: .cancel) { renameTargetId = nil }
+            Button(AppLocalized("Save")) { commitRename() }
+        }
+        .alert(AppLocalized("Delete Persona"), isPresented: Binding(
+            get: { deleteTargetId != nil },
+            set: { if !$0 { deleteTargetId = nil } }
+        )) {
+            Button(AppLocalized("Cancel"), role: .cancel) { deleteTargetId = nil }
+            Button(AppLocalized("Delete"), role: .destructive) { commitDelete() }
+        } message: {
+            Text(AppLocalized("Delete this persona? Chats using it fall back to the default persona."))
+        }
+        .alert(AppLocalized("Can't delete the last persona"), isPresented: $showDeleteRefused) {
+            Button(AppLocalized("OK"), role: .cancel) {}
+        } message: {
+            Text(AppLocalized("At least one persona must stay. Add another one first, then delete this one."))
         }
         .modifier(SoulIconEditing(
             icon: $icon,
@@ -262,39 +321,150 @@ struct SoulSettingsView: View {
         }
     }
 
-    /// Footer under the personality editor. Renders a green count when the
-    /// body is within budget and a red over-limit message when it isn't.
-    /// Save is disabled in the over-limit branch.
-    private var bodyLengthFooter: some View {
-        let check = SoulStore.isOverLimit(bodyText)
-        return HStack(spacing: 6) {
-            if check.isOverLimit {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+    // MARK: - [T-soul-multi-persona] Persona list
+
+    private var personaRows: some View {
+        ForEach(personas) { persona in
+            personaRow(persona)
+                // Swipe actions rather than an EditMode list: rename / set
+                // default / delete are rare, and keeping them out of the tap
+                // target leaves a single obvious "tap to edit this persona".
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button {
+                        if SoulPersonaStore.count() > 1 {
+                            deleteTargetId = persona.id
+                        } else {
+                            showDeleteRefused = true
+                        }
+                    } label: {
+                        Label(AppLocalized("Delete"), systemImage: "trash")
+                    }
+                    .tint(.red)
+                }
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    Button {
+                        SoulPersonaStore.setDefault(id: persona.id)
+                        refreshPersonas()
+                    } label: {
+                        Label(AppLocalized("Set as Default"), systemImage: "star.fill")
+                    }
+                    .tint(.yellow)
+                    Button {
+                        renameDraft = persona.displayName
+                        renameTargetId = persona.id
+                    } label: {
+                        Label(AppLocalized("Rename"), systemImage: "pencil")
+                    }
+                    .tint(.blue)
+                }
+        }
+    }
+
+    private func personaRow(_ persona: SoulPersona) -> some View {
+        Button {
+            selectPersona(persona.id)
+        } label: {
+            HStack(spacing: 10) {
+                SoulIconView(icon: persona.displayIcon, size: 24)
+                Text(persona.displayName)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if persona.id == defaultId {
+                    Text(AppLocalized("Default"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                }
+                if persona.id == selectedId {
+                    Image(systemName: "checkmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
             }
-            switch check {
-            case .ok:
-                Text(soulBodyCountText(bodyText))
-                    .foregroundStyle(.secondary)
-            case .overLimit(let count, let cap):
-                Text(AppLocalized("Over limit: \(count) / \(cap) tokens. Each CJK character and each Latin word counts as one."))
-                    .foregroundStyle(.red)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(persona.displayName)
+    }
+
+    // MARK: - Persistence
+
+    /// Re-read the collection from disk. Called after every mutation so the
+    /// list, the "Default" badge and the ordering all come from the same
+    /// source of truth (`SoulPersonaStore`) rather than a local copy that
+    /// could drift.
+    private func refreshPersonas() {
+        personas = SoulPersonaStore.loadAll()
+        defaultId = SoulPersonaStore.defaultId()
+    }
+
+    /// Load one persona into the editor. `resolved` is used, so an id that no
+    /// longer exists lands on the default instead of leaving the form blank.
+    private func loadPersona(_ id: String) {
+        let persona = SoulPersonaStore.resolved(id: id)
+        selectedId = persona.id
+        let file = persona.file
+        name = file.metadata.name
+        rawEmoji = file.metadata.emoji
+        icon = file.metadata.icon
+        style = file.metadata.style
+        lang = file.metadata.lang
+        bodyText = file.body
+        loadedRef.value = file
+        saveError = nil
+    }
+
+    /// Switching personas keeps edits: the current one is written first so
+    /// tapping away never loses what was just typed.
+    private func selectPersona(_ id: String) {
+        guard id != selectedId else { return }
+        if isDirty { persist(silently: true) }
+        loadPersona(id)
+    }
+
+    private func commitRename() {
+        guard let id = renameTargetId else { return }
+        renameTargetId = nil
+        let draft = renameDraft
+        guard SoulPersonaStore.rename(id: id, to: draft) else { return }
+        refreshPersonas()
+        loadPersona(id)
+    }
+
+    private func commitDelete() {
+        guard let id = deleteTargetId else { return }
+        deleteTargetId = nil
+        guard SoulPersonaStore.delete(id: id) else {
+            // `delete` refuses the last persona; the UI checks first, but a
+            // race (delete running after another delete) must still be shown
+            // rather than leaving the row in place as if nothing happened.
+            showDeleteRefused = true
+            return
+        }
+        refreshPersonas()
+        loadPersona(SoulPersonaStore.defaultId())
+    }
+
+    /// Footer under the personality editor: a count, plus a NON-BLOCKING note
+    /// once the body is long.
+    ///
+    /// [T-soul-no-limit] This used to turn red and disable Save past a cap.
+    /// Nothing is refused any more — a long persona costs context, which is
+    /// the user's trade-off to make, so it is reported as information only.
+    private var bodyLengthFooter: some View {
+        let count = SoulStore.tokenCount(bodyText)
+        let long = SoulStore.isLongBody(bodyText)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(AppLocalized("\(count) tokens. Each CJK character and each Latin word counts as one."))
+                .foregroundStyle(.secondary)
+            if long {
+                Text(AppLocalized("This persona is long — it is stored and sent in full, and uses more context on every reply."))
+                    .foregroundStyle(.orange)
             }
         }
         .font(.footnote)
     }
-
-    /// Counter shown when the body is within budget.
-    private func soulBodyCountText(_ body: String) -> String {
-        let count = SoulStore.tokenCount(body)
-        return AppLocalized("\(count) / \(SoulStore.bodyTokenLimit) tokens")
-    }
-
-    private var isBodyOverLimit: Bool {
-        SoulStore.isOverLimit(bodyText).isOverLimit
-    }
-
-    // MARK: - Persistence
 
     private var currentFile: SoulFile {
         SoulFile(
@@ -318,29 +488,39 @@ struct SoulSettingsView: View {
     }
 
     private func reload() {
-        let file = SoulStore.load() ?? SoulFile(metadata: .default, body: "")
-        name = file.metadata.name
-        rawEmoji = file.metadata.emoji
-        icon = file.metadata.icon
-        style = file.metadata.style
-        lang = file.metadata.lang
-        bodyText = file.body
-        loadedRef.value = file
-        saveError = nil
+        refreshPersonas()
+        // Keep editing the same persona across re-appearances (e.g. after the
+        // Force Sync sheet dismisses); on first appearance that is the
+        // default.
+        loadPersona(personas.contains(where: { $0.id == selectedId })
+                    ? selectedId : SoulPersonaStore.defaultId())
     }
 
     private func save() {
+        persist(silently: false)
+    }
+
+    /// Write the edited persona. `silently` suppresses the "Saved" toast (used
+    /// when switching personas mid-edit), but errors always surface.
+    private func persist(silently: Bool) {
+        let f = currentFile
+        let persona = SoulPersona(id: selectedId, file: f)
         do {
-            let f = currentFile
-            try SoulStore.save(f)
+            try SoulPersonaStore.write(persona)
             loadedRef.value = f
             saveError = nil
-            withAnimation { didJustSave = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                withAnimation { didJustSave = false }
+            refreshPersonas()
+            if !silently {
+                withAnimation { didJustSave = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    withAnimation { didJustSave = false }
+                }
             }
         } catch {
-            saveError = "Save failed: \(error.localizedDescription)"
+            // Localized, not a hand-built "Save failed: " + interpolation —
+            // an untranslated concatenation leaves the whole sentence in
+            // English on a Chinese device.
+            saveError = AppLocalized("Save failed: \(error.localizedDescription)")
         }
     }
 
@@ -511,6 +691,115 @@ private struct SoulEmojiPickerSheet: View {
     }
 }
 
+// MARK: - [T-soul-multi-persona] Per-chat persona picker
+//
+// The chat-side counterpart of `SoulSettingsView`: Settings MANAGES the set,
+// this picks which member of it one chat uses. It writes through a closure
+// rather than calling `ChatStore` itself because the session may still be a
+// draft with no id yet (the same reason `SessionSkillsView` takes an
+// ensure-session closure) — the caller creates it, then binds.
+struct SessionPersonaPicker: View {
+    /// The chat's current binding. nil = "follow the default persona".
+    let currentSoulId: String?
+    /// Called with the chosen id (nil = follow default). Async so the caller
+    /// can ensure the session exists first.
+    let onPick: (String?) async -> Void
+
+    @State private var personas: [SoulPersona] = []
+    @State private var defaultId: String = SoulPersona.legacyId
+    @State private var isApplying = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                // "Default" is a MODE, not a persona: it keeps tracking
+                // whatever is default, even after the user changes it in
+                // Settings. Every chat created before personas existed is in
+                // this mode, so it has to be the visible, choosable one.
+                row(id: nil,
+                    icon: SoulPersonaStore.resolved(id: defaultId).displayIcon,
+                    title: AppLocalized("Default Persona"),
+                    subtitle: AppLocalized("Follows whichever persona is set as default."))
+                ForEach(personas) { persona in
+                    row(id: persona.id,
+                        icon: persona.displayIcon,
+                        title: persona.displayName,
+                        subtitle: persona.id == defaultId
+                            ? AppLocalized("Default") : persona.subtitlePreview)
+                }
+            } header: {
+                Text(AppLocalized("Persona"))
+            } footer: {
+                Text(AppLocalized("Applies from your next message. Only the default persona syncs over iCloud; other personas stay on this device."))
+            }
+        }
+        .navigationTitle(AppLocalized("Persona"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(AppLocalized("Done")) { dismiss() }
+            }
+        }
+        .task {
+            personas = SoulPersonaStore.loadAll()
+            defaultId = SoulPersonaStore.defaultId()
+        }
+        // Re-read after a persona is edited/deleted in Settings (or a remote
+        // SoulV2 lands) so a stale id is never offered.
+        .onReceive(NotificationCenter.default.publisher(for: .soulMdChanged)) { _ in
+            personas = SoulPersonaStore.loadAll()
+            defaultId = SoulPersonaStore.defaultId()
+        }
+        .overlay {
+            if isApplying { ProgressView() }
+        }
+    }
+
+    private func row(id: String?, icon: String, title: String, subtitle: String) -> some View {
+        Button {
+            guard !isApplying else { return }
+            isApplying = true
+            let chosen = id
+            Task {
+                await onPick(chosen)
+                await MainActor.run { dismiss() }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                SoulIconView(icon: icon, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(.primary)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if currentSoulId == id {
+                    Image(systemName: "checkmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+extension SoulPersona {
+    /// One-line flavour text under a persona's name in the chat picker.
+    var subtitlePreview: String {
+        let style = metadata.style.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !style.isEmpty { return style }
+        let body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return "" }
+        return String(body.prefix(60))
+    }
+}
+
 /// [T-soul-custom-icon] The icon picker's presentation chain, lifted out of
 /// `SoulSettingsView.body`.
 ///
@@ -550,22 +839,6 @@ private struct SoulIconEditing: ViewModifier {
             } message: {
                 Text(iconError ?? "")
             }
-    }
-
-    /// Accept exactly one emoji.
-    ///
-    /// Counting `Character`s (grapheme clusters), not scalars, so a flag or a
-    /// skin-toned/ZWJ emoji — several scalars rendering as one glyph — counts
-    /// as one. Empty input clears back to the default rather than storing a
-    /// blank.
-    private func applyEmojiDraft() {
-        let trimmed = emojiDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { icon = ""; return }
-        guard trimmed.count == 1 else {
-            iconError = AppLocalized("Please enter exactly one emoji.")
-            return
-        }
-        icon = trimmed
     }
 
     /// Load, validate and normalize a picked photo into the stored form.

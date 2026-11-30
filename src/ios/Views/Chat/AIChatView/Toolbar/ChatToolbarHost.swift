@@ -283,6 +283,9 @@ private struct ChatTrailingMenu: View, Equatable {
     let onSkills: () -> Void
     let onMCPs: () -> Void
     let onMemories: () -> Void
+    /// [T-soul-multi-persona] "Persona in Session" — pick which SOUL persona
+    /// this chat talks as.
+    let onPersona: () -> Void
     let setSpeakEnabled: (Bool) -> Void
     let setEnhancedCache: (Bool) -> Void
     let setSpeedTier: (SpeedTier) -> Void
@@ -377,6 +380,13 @@ private struct ChatTrailingMenu: View, Equatable {
                 Button { onMemories() } label: {
                     Label(AppLocalized("Memories in Session"), systemImage: "brain.head.profile")
                 }
+            }
+
+            // [T-soul-multi-persona] The in-chat persona switch. Same slot as
+            // the other per-session pickers, so "what this chat is configured
+            // with" is one place.
+            Button { onPersona() } label: {
+                Label(AppLocalized("Persona in Session"), systemImage: "person.crop.circle")
             }
 
             Toggle(isOn: Binding(
@@ -527,6 +537,9 @@ struct ChatTrailingMenuButton: UIViewRepresentable {
     let onSkills: () -> Void
     let onMCPs: () -> Void
     let onMemories: () -> Void
+    /// [T-soul-multi-persona] "Persona in Session" — pick which SOUL persona
+    /// this chat talks as.
+    let onPersona: () -> Void
     let setSpeakEnabled: (Bool) -> Void
     let setEnhancedCache: (Bool) -> Void
     let setSpeedTier: (SpeedTier) -> Void
@@ -698,6 +711,13 @@ struct ChatTrailingMenuButton: UIViewRepresentable {
             sessionGroup.append(UIAction(title: AppLocalized("Memories in Session"),
                                          image: UIImage(systemName: "brain.head.profile")) { _ in coordinator.parent.onMemories() })
         }
+        // [T-soul-multi-persona] Static row — the menu shows the entry point,
+        // not the current persona, so it needs no state in `Key` and never
+        // triggers a rebuild.
+        sessionGroup.append(UIAction(title: AppLocalized("Persona in Session"),
+                                     image: UIImage(systemName: "person.crop.circle")) { _ in
+            coordinator.parent.onPersona()
+        })
         sessionGroup.append(UIAction(title: AppLocalized("Speak Responses"),
                                      image: UIImage(systemName: "speaker.wave.2"),
                                      state: key.speakEnabled ? .on : .off) { _ in

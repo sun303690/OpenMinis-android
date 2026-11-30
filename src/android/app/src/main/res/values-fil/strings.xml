@@ -253,7 +253,6 @@
     <string name="soul_section_preview">Preview</string>
     <string name="soul_section_identity">Pagkakakilanlan</string>
     <string name="soul_section_personality">Personality Prompt</string>
-    <string name="soul_personality_footer">Ine-edit bilang Markdown body ng SOUL.md. Nakabatay sa wika ang limitasyon sa haba: Chinese ≤ 1600 na karakter O English ≤ 1000 salita (pinipili ang panuntunan ayon sa nangingibabaw na wika). Tinatanggihan sa pag-save ang lumalampas sa limitasyon at hindi ito isinasama kapag binubuo ang prompt.</string>
     <string name="soul_field_name">Pangalan</string>
     <string name="soul_field_style">Estilo</string>
     <string name="soul_field_lang">Wika</string>
@@ -263,10 +262,8 @@
     <string name="soul_body_placeholder">Ilarawan kung paano dapat magsalita, mag-isip, at kumilos ang Agent…</string>
     <string name="soul_length_indicator">%1$d na karakter</string>
     <string name="soul_count_zero">0 karakter</string>
-    <string name="soul_count_chars">%1$d / %2$d karakter</string>
-    <string name="soul_count_words">%1$d / %2$d salita</string>
-    <string name="soul_over_limit_chinese">Lumampas sa limitasyon: %1$d / %2$d karakter. Chinese ≤ %2$d karakter o English ≤ %3$d salita.</string>
-    <string name="soul_over_limit_english">Lumampas sa limitasyon: %1$d / %2$d salita. Chinese ≤ %3$d karakter o English ≤ %2$d salita.</string>
+    <string name="soul_count_chars">%1$d karakter</string>
+    <string name="soul_count_words">%1$d salita</string>
     <string name="soul_save">I-save</string>
     <string name="soul_cancel">Kanselahin</string>
     <string name="soul_ok">OK</string>

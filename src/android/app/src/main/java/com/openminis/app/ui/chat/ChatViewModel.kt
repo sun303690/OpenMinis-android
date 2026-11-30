@@ -10,6 +10,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.compose.foundation.lazy.LazyListState
 import com.openminis.app.agent.Level
+import com.openminis.app.agent.PersonaStore
+import com.openminis.app.agent.SoulStore
 import com.openminis.app.agent.ToolLoopDetector
 import com.openminis.app.browser.BrowserActionInput
 import com.openminis.app.browser.BrowserTabPool
@@ -2399,6 +2401,11 @@ class ChatViewModel(
     private val _autoRetryCountdown = MutableStateFlow(0)
     val autoRetryCountdown: StateFlow<Int> = _autoRetryCountdown.asStateFlow()
 
+    /** [FIX-261106-key-pool-all] "切换 Key n/m" while a failed key is being
+     *  replaced by another key from the same pool. Null when not switching. */
+    private val _keySwitchProgress = MutableStateFlow<String?>(null)
+    val keySwitchProgress: StateFlow<String?> = _keySwitchProgress.asStateFlow()
+
     /** [T-android-retry-badge] Retries per ladder, for the badge's "1/3". */
     val autoRetryMax: Int get() = AUTO_RETRY_DELAYS_SEC.size
 
@@ -3250,6 +3257,24 @@ class ChatViewModel(
     val memoryEnabled: StateFlow<Boolean> = _memoryEnabled.asStateFlow()
 
     /**
+     * [T-android-multi-persona] Which persona this chat's identity section
+     * comes from.
+     *
+     * `null` means "follow the default persona" — not "no persona". It is the
+     * value every session created before personas existed effectively had, and
+     * it stays null through a rename or a delete of the default: the indirection
+     * is resolved on every prompt build
+     * ([com.openminis.app.agent.PersonaStore.resolve]), so a session never
+     * pins a persona that can later stop existing.
+     *
+     * A non-null id that no longer resolves is NOT an error state: `resolve`
+     * falls back to the default, which is what "the persona was deleted" should
+     * mean rather than a crash or an empty identity.
+     */
+    internal val _personaId = MutableStateFlow<String?>(null)
+    val personaId: StateFlow<String?> = _personaId.asStateFlow()
+
+    /**
      * [T-android-usage-capsule-style] Message ids whose token-usage capsule is
      * revealed. Default empty: the capsule is an easter egg, not a permanent
      * footer — iOS keeps it hidden until the user taps the blank area at the
@@ -3977,6 +4002,46 @@ class ChatViewModel(
         if (sid.isEmpty()) return
         viewModelScope.launch {
             chatRepository.dao.updateThinkingOverride(sid, level.name)
+        }
+    }
+
+    /**
+     * [T-chat-persona-switch] Per-session persona (Soul) selection, reachable
+     * from the chat's "+" menu. Sets the active persona for THIS chat — the
+     * default-persona id and null both mean "follow the default persona" — and
+     * persists the choice so it survives cold-start and is restored when the
+     * session is reopened. Mirrors [setThinkingLevel] / [persistThinkingOverride].
+     *
+     * The change takes effect on the NEXT request: [buildSystemPrompt] reads
+     * [_personaId] when it renders the identity section, so the model starts
+     * speaking as the newly-picked persona from the following turn. Switching
+     * also repoints [SoulStore]'s cached metadata so the chat header / bubble
+     * avatar update immediately, without a restart.
+     */
+    fun setPersonaId(rawId: String?) {
+        // The default persona (SOUL.md) is stored as NULL in the DB so it keeps
+        // "follow whatever the default is" semantics; resolve() maps both null
+        // and the default id to the same stable value.
+        val stored = if (rawId == PersonaStore.DEFAULT_PERSONA_ID) null else rawId
+        val resolved = PersonaStore.resolve(context, stored)
+        if (_personaId.value == resolved) return
+        _personaId.value = resolved
+        persistPersonaId(stored)
+        SoulStore.refreshCache(context, stored)
+    }
+
+    /**
+     * Persist the chosen persona for the current session. Mirrors
+     * [persistThinkingOverride]: only write when a real session row exists,
+     * never create one — toggling persona on a fresh draft must not materialise
+     * a session. The in-memory [_personaId] is already set by the caller, so the
+     * hold survives until the first send flushes it.
+     */
+    private fun persistPersonaId(id: String?) {
+        val sid = realSessionId
+        if (sid.isEmpty()) return
+        viewModelScope.launch {
+            chatRepository.updatePersonaId(sid, id)
         }
     }
 
@@ -5490,11 +5555,40 @@ class ChatViewModel(
      * `exhausted` boundaries and still allow the send. That gives the user
      * a signal to invoke `/compact` explicitly without blocking their turn.
      */
+    /**
+     * [T-android-longctx-roundcap] Long-session crash safeguard, mirroring
+     * upstream's "长任务上下文修剪（轮数上限 500）". Beyond a hard message-count
+     * ceiling the history keeps accumulating in memory even when each turn is
+     * tiny — the long-session OOM / timeout crash class. Trigger the proven
+     * auto-compact path on round count, INDEPENDENT of the token budget (which
+     * only reacts once the context is already near capacity). Normal sessions
+     * never reach the ceiling, so nothing changes for them; only a pathologically
+     * long conversation proactively compacts, preventing unbounded growth.
+     */
+    private val LONG_SESSION_HISTORY_CAP = 1000
+
     private fun checkContextBeforeSend(): PreSendContextAction {
         // [T-ctx-measure-outbound] Judge the request about to go out, not the
         // provider's count for the previous one — which after a /compact or a
         // revert described a context that no longer exists.
         ensureContextFixedTokens()
+        // [T-android-longctx-roundcap] Round-count guard: independent of the
+        // token-budget check below. Only fires in a pathologically long session.
+        if (agentHistory.size > LONG_SESSION_HISTORY_CAP) {
+            return if (com.openminis.app.data.AutoCompactPrefs.isEnabled()) {
+                AppLogger.info(
+                    TAG,
+                    "[Context] round cap hit (${agentHistory.size} > $LONG_SESSION_HISTORY_CAP) — auto-compacting",
+                )
+                PreSendContextAction.COMPACT_THEN_SEND
+            } else {
+                AppLogger.info(
+                    TAG,
+                    "[Context] round cap hit (${agentHistory.size} > $LONG_SESSION_HISTORY_CAP) — prompting user",
+                )
+                PreSendContextAction.ASK_USER
+            }
+        }
         // [T-ctx-trim-ladder] A trimmed history that fits needs neither a
         // compaction nor the user's confirmation.
         replanTrim("pre-send", allowCollapse = currentContextPolicy()?.first?.exhaustedOnly == true)
@@ -6217,6 +6311,12 @@ class ChatViewModel(
         val session = chatRepository.createSession(
             modelId = modelId,
             memoryEnabled = _memoryEnabled.value,
+            // [T-android-multi-persona] Freeze the persona the draft was
+            // started with. A draft that never switched personas writes null
+            // ("follow the default"), which is the pre-persona behaviour — but
+            // a user who picked a persona before sending the first message
+            // must not have that choice silently dropped when the row appears.
+            personaId = _personaId.value,
         )
         realSessionId = session.id
         followStoredTitle(session.id)
@@ -6398,6 +6498,12 @@ class ChatViewModel(
                 // Draft session: just set up provider using default group or first entry
                 _sessionTitle.value = UNTITLED_SESSION_TITLE
                 _sessionCategory.value = null
+                // [T-android-multi-persona] A fresh chat follows the default
+                // persona. Explicit rather than "whatever the ViewModel last
+                // held": ChatViewModelStore keeps instances around, so a reused
+                // VM would otherwise start a new chat on the previous chat's
+                // persona.
+                _personaId.value = null
                 val effectiveGroupId = initialGroupId ?: providerRepository.defaultPrimaryGroupId
                 var resolved = false
                 if (effectiveGroupId != null) {
@@ -6425,6 +6531,12 @@ class ChatViewModel(
             _sessionCategory.value = session.category
             followStoredTitle(sessionId)
             _memoryEnabled.value = session.memoryEnabled != 0
+            // [T-android-multi-persona] Restore the persona this chat was
+            // started with. Kept as the RAW persisted id — unresolved to the
+            // default — so re-saving the session cannot quietly rewrite a
+            // stale-but-legitimate id, and so the UI can show "this persona is
+            // gone" instead of pretending the session always used the default.
+            _personaId.value = session.personaId
             // T239: hydrate persisted thinking-mode override. null = unset
             // (use OFF as the legacy default); non-null = explicit user
             // choice persisted across cold-start. runCatching guards against
@@ -7661,7 +7773,7 @@ class ChatViewModel(
     }
 
     private fun findModelEntry(modelId: String) =
-        providerRepository.allVisibleEntries().find { it.model.id == modelId }
+        providerRepository.allSelectedEntries().find { it.model.id == modelId }
 
     /**
      * Build the ordered list of fallback providers for the current group,
@@ -11745,6 +11857,14 @@ class ChatViewModel(
             // so we catch at collect level and unwrap.
             var collectDone = false
             var retryAttempt = 0  // per-turn auto-retry counter (resets on each new turn)
+            // [FIX-261106-key-pool-all] Key-pool failover is independent of the
+            // 1s/2s/4s transient ladder: triedKeys guarantees every key in the
+            // pool is tried at most once per request (both sequential and random
+            // modes), so the budget is naturally bounded by the pool size.
+            // keySwitchAttempt / maxKeySwitches only drive the visible badge.
+            var keySwitchAttempt = 0
+            var maxKeySwitches = 0
+            val triedKeys = mutableSetOf<String>()
             // [T-callback-queued-reminder] The reminder this turn's request
             // carries, kept across its retries so every attempt sends the same
             // text. See QueuedCallbackReminder.
@@ -11947,6 +12067,7 @@ class ChatViewModel(
                     // a model switch cancelled it. iOS clears them on stream open.
                     _autoRetryAttempt.value = 0
                     _autoRetryCountdown.value = 0
+                    _keySwitchProgress.value = null
                     println(
                         "[T-STALL-DIAG] stream FIRST-CHUNK sid=$diagSid turn=$turn " +
                             "ttfbMs=${android.os.SystemClock.elapsedRealtime() - streamStartMs} " +
@@ -12395,6 +12516,63 @@ class ChatViewModel(
                 } catch (e: Exception) {
                     if (e is CancellationException && e.cause == null) throw e  // real job cancellation
                     val actual = unwrapFlowException(e)
+                    // [FIX-261106-key-pool-failover] A key-level failure (invalid
+                    // key / 401 / 403 / quota / 429) used to skip straight to
+                    // the NEXT PROVIDER, wasting every other key in this
+                    // instance's pool. Cool down the exact key this request
+                    // used (resolvePoolKey remembered it), and if the pool has
+                    // another usable key, rebuild the SAME provider with it and
+                    // let the existing transient-retry path replay this request.
+                    // Bounded by AUTO_RETRY_DELAYS_SEC below (3 switches per
+                    // request); failed keys stay cooled, so later messages keep
+                    // skipping them. Single-key / OAuth instances are untouched.
+                    val keyFailure = when {
+                        actual is com.openminis.app.data.model.LLMError.InvalidApiKey -> 2
+                        actual is com.openminis.app.data.model.LLMError.RateLimited -> 1
+                        actual is com.openminis.app.data.model.LLMError.ProviderError &&
+                            (actual.httpStatus == 401 || actual.httpStatus == 403) -> 2
+                        actual is com.openminis.app.data.model.LLMError.ProviderError &&
+                            actual.httpStatus == 429 -> 1
+                        else -> 0
+                    }
+                    var switchedKey = false
+                    if (keyFailure != 0) {
+                        val cfg = providerRepository.config.value
+                        val activeEntry = cfg.modelEntries.find { it.id == _activeEntryId.value }
+                        val inst = activeEntry?.let { en -> cfg.instances.find { it.id == en.providerInstanceId } }
+                        if (activeEntry != null && inst != null &&
+                            inst.credentialType == com.openminis.app.data.model.ProviderCredential.apiKey &&
+                            providerRepository.getKeyPool(inst.id).size > 1
+                        ) {
+                            // Remember the key that just failed, cool it down,
+                            // then ask the pool for a key this request has NOT
+                            // tried yet. null = pool exhausted → normal fallback.
+                            providerRepository.lastPoolKey(inst.id)?.let { triedKeys += it }
+                            providerRepository.noteLastKeyFailed(inst.id, keyFailure == 2)
+                            val freshKey = providerRepository.usableApiKey(inst, triedKeys)
+                            if (!freshKey.isNullOrEmpty() && freshKey !in triedKeys) {
+                                val rebuilt = runCatching {
+                                    ProviderFactory.create(
+                                        inst, freshKey, activeEntry.model, context,
+                                        sessionId = activeSessionId, overrides = activeEntry.overrides,
+                                    )
+                                }.getOrNull()
+                                if (rebuilt != null) {
+                                    currentProvider = rebuilt
+                                    switchedKey = true
+                                    triedKeys += freshKey
+                                    maxKeySwitches = providerRepository.getKeyPool(inst.id).size - 1
+                                    keySwitchAttempt += 1
+                                    _keySwitchProgress.value = context.getString(
+                                        com.openminis.app.R.string.key_switch_progress,
+                                        keySwitchAttempt, maxKeySwitches,
+                                    )
+                                    Log.w(TAG, "🔑 Key failed on ${inst.id.take(8)}, switching $keySwitchAttempt/$maxKeySwitches (permanent=${keyFailure == 2})")
+                                }
+                            }
+                        }
+                    }
+                    if (!switchedKey) _keySwitchProgress.value = null
                     val isRateLimit = actual is com.openminis.app.data.model.LLMError.RateLimited
                     // [T-android-503-fallback] A confirmed HTTP 5xx, taken from
                     // the structured status the provider mappers now attach.
@@ -12429,18 +12607,30 @@ class ChatViewModel(
                     // immediately rather than newly sitting through three
                     // same-model retries that its own body says are pointless.
                     val isTransient = actual is com.openminis.app.data.model.LLMError.NetworkError ||
-                        actual is com.openminis.app.data.model.LLMError.TransientError
-                    if (isTransient && retryAttempt < AUTO_RETRY_DELAYS_SEC.size) {
+                        actual is com.openminis.app.data.model.LLMError.TransientError ||
+                        switchedKey   // [FIX-261106-key-pool-failover] replay SAME request on next key
+                    // [FIX-261106-key-pool-all] A successful key switch ALWAYS
+                    // replays this request, independent of the transient ladder;
+                    // the ladder keeps its own 1s/2s/4s budget for network/5xx.
+                    // The switch budget is bounded by triedKeys (pool size).
+                    val canRetry = switchedKey ||
+                        (isTransient && retryAttempt < AUTO_RETRY_DELAYS_SEC.size)
+                    if (canRetry) {
                         // [T-android-stop-retry-countdown] A stopped turn must
                         // not start a countdown: the failure it would show is
                         // most likely the Stop itself (OkHttp reports a
                         // cancelled call as an IOException, i.e. NetworkError).
                         // Mirrors iOS streamWithAutoRetry's checkCancellation.
                         if (!kotlin.coroutines.coroutineContext.isActive) throw CancellationException("stopped before retry countdown")
-                        val delaySec = AUTO_RETRY_DELAYS_SEC[retryAttempt]
-                        retryAttempt += 1
+                        // [FIX-261106-key-pool-failover] A key switch needs NO
+                        // backoff — the new key is ready immediately. Only real
+                        // transient network/5xx failures wait 1s→2s→4s.
+                        val delaySec = if (switchedKey) 0 else AUTO_RETRY_DELAYS_SEC[retryAttempt]
+                        if (!switchedKey) retryAttempt += 1
+                        val shownAttempt = if (switchedKey) keySwitchAttempt else retryAttempt
+                        val shownMax = if (switchedKey) maxKeySwitches else AUTO_RETRY_DELAYS_SEC.size
                         val errDesc = actual.message ?: actual.javaClass.simpleName
-                        Log.w(TAG, "🔁 Transient error on ${currentProvider.model.displayName}, retry $retryAttempt/${AUTO_RETRY_DELAYS_SEC.size} in ${delaySec}s: $errDesc")
+                        Log.w(TAG, "🔁 Transient error on ${currentProvider.model.displayName}, retry $shownAttempt/$shownMax in ${delaySec}s: $errDesc")
                         withContext(Dispatchers.Main) {
                             _autoRetryAttempt.value = retryAttempt
                             // [T-android-retry-badge] No red "<error> — retrying (n/3)…"
@@ -12452,8 +12642,8 @@ class ChatViewModel(
                             // fallback, reaches the error banner (unchanged).
                             _retryLog.value = RetryLog.append(
                                 _retryLog.value,
-                                attempt = retryAttempt,
-                                maxAttempts = AUTO_RETRY_DELAYS_SEC.size,
+                                attempt = shownAttempt,
+                                maxAttempts = shownMax,
                                 atMs = System.currentTimeMillis(),
                                 error = errDesc,
                                 model = currentProvider.model.displayName,
@@ -12541,6 +12731,7 @@ class ChatViewModel(
                     // Retries exhausted or non-retryable — proceed to fallback / throw.
                     _autoRetryAttempt.value = 0
                     _autoRetryCountdown.value = 0
+                    _keySwitchProgress.value = null
                     // [T-android-timeout-while-running] Clear any transient
                     // inline error from the prior retry attempts before we
                     // either fall back (loop continues with a new provider)
@@ -12713,6 +12904,12 @@ class ChatViewModel(
                         // on B that one 1s retry would have survived burned B
                         // instead. iOS gives each entry its own ladder.
                         retryAttempt = 0
+                        // [FIX-261106-key-pool-all] A new fallback model gets a
+                        // fresh key budget too.
+                        keySwitchAttempt = 0
+                        maxKeySwitches = 0
+                        triedKeys.clear()
+                        _keySwitchProgress.value = null
                         // [T-fallback-respects-user-switch] The fallback is this
                         // turn's business; the session binding is the user's. If
                         // selectEntry swapped the class-level provider while this
@@ -16286,7 +16483,14 @@ class ChatViewModel(
         val identitySection = helperConfig?.let {
             com.openminis.app.agent.jobs.HelperRunner.identitySection(it, browserEnabled = browserToolEnabled)
         }
-            ?: com.openminis.app.agent.SystemPromptBuilder.identitySection(context)
+            // [T-chat-persona-switch] The non-helper (normal chat) identity now
+            // honours the session's chosen persona. [_personaId] is null for a
+            // chat that never switched (meaning "follow the default persona"),
+            // and PERSONAStore.resolve() inside identitySection() maps null and
+            // the default id to SOUL.md — so a pre-persona session is byte-for-
+            // byte unchanged. A chat that picked a persona gets that persona's
+            // body + name, which is the whole point of the in-chat switcher.
+            ?: com.openminis.app.agent.SystemPromptBuilder.identitySection(context, _personaId.value)
         // [T-memory-toggle-gates-injection-and-tools-android] Mirror the iOS
         // gate: when memory is disabled for this session, replace the
         // "memory_write / memory_get" tool bullets and the "Memory system:"

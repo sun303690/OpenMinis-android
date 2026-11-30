@@ -253,7 +253,6 @@
     <string name="soul_section_preview">Önizleme</string>
     <string name="soul_section_identity">Kimlik</string>
     <string name="soul_section_personality">Kişilik İstemi</string>
-    <string name="soul_personality_footer">SOUL.md dosyasının Markdown gövdesi olarak düzenlenir. Uzunluk sınırı dile göre belirlenir: Çince için en fazla 1600 karakter VEYA İngilizce için en fazla 1000 kelime (kural, baskın dile göre seçilir). Sınırı aşan içerik kaydedilirken reddedilir ve istem oluşturulurken yok sayılır.</string>
     <string name="soul_field_name">Ad</string>
     <string name="soul_field_style">Üslup</string>
     <string name="soul_field_lang">Dil</string>
@@ -263,10 +262,8 @@
     <string name="soul_body_placeholder">Agent\'ın nasıl konuşması, düşünmesi ve davranması gerektiğini anlatın…</string>
     <string name="soul_length_indicator">%1$d karakter</string>
     <string name="soul_count_zero">0 karakter</string>
-    <string name="soul_count_chars">%1$d / %2$d karakter</string>
-    <string name="soul_count_words">%1$d / %2$d kelime</string>
-    <string name="soul_over_limit_chinese">Sınır aşıldı: %1$d / %2$d karakter. Çince en fazla %2$d karakter ya da İngilizce en fazla %3$d kelime.</string>
-    <string name="soul_over_limit_english">Sınır aşıldı: %1$d / %2$d kelime. Çince en fazla %3$d karakter ya da İngilizce en fazla %2$d kelime.</string>
+    <string name="soul_count_chars">%1$d karakter</string>
+    <string name="soul_count_words">%1$d kelime</string>
     <string name="soul_save">Kaydet</string>
     <string name="soul_cancel">İptal</string>
     <string name="soul_ok">Tamam</string>

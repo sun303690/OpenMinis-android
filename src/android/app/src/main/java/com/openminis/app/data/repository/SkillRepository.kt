@@ -47,6 +47,16 @@ class SkillRepository(private val context: Context) {
         private const val DB_NAME = "skills.db"
         private const val DB_VERSION = 3
         private const val MAX_SKILLS_IN_PROMPT = 20
+
+        /** Bundled skill archive shipped in assets. Previously unreferenced dead weight. */
+        private const val BUILTIN_SKILLS_ASSET = "builtin_skills.zip"
+
+        /**
+         * Bump when [BUILTIN_SKILLS_ASSET] changes so already-shipped installs pick up
+         * the new skills. Extraction is additive: an existing skill directory is never
+         * overwritten, so a user's edit always wins over the packaged copy.
+         */
+        private const val BUILTIN_SKILLS_VERSION = 1
         private const val MAX_SKILL_DESC_LENGTH = 200
         private const val RECENT_WINDOW_MS = 7L * 24 * 3600 * 1000
         private const val RECENT_SLOTS = 10
@@ -1236,6 +1246,77 @@ class SkillRepository(private val context: Context) {
     // -- Bundled Skills --
 
     private fun installBundledSkills() {
+        installBundledSkillCreator()
+        installBundledSkillPackage()
+    }
+
+    /** Unpacks [BUILTIN_SKILLS_ASSET] into skillsDir, once per [BUILTIN_SKILLS_VERSION]. */
+    private fun installBundledSkillPackage() {
+        val marker = File(skillsDir, ".builtin_skills.installed")
+        val stamp = BUILTIN_SKILLS_VERSION.toString()
+        val shared = File(context.filesDir, "minis-global/shared/$BUILTIN_SKILLS_ASSET")
+        val expectedStamp = runCatching {
+            if (shared.isFile) "$stamp|${shared.length()}:${shared.lastModified()}" else stamp
+        }.getOrDefault(stamp)
+        if (marker.isFile && marker.readText().trim() == expectedStamp) return
+
+        // The host-bound shared copy wins over the packaged asset, so replacing
+        // /var/minis/shared/builtin_skills.zip on the device takes effect on the
+        // next launch without rebuilding the APK. /var/minis/shared is a bind
+        // mount onto filesDir/minis-global/shared.
+        val source = if (shared.isFile) shared else null
+
+        val entries = runCatching {
+            if (source != null) {
+                source.inputStream().use { readZipEntries(it) }
+            } else {
+                context.assets.open(BUILTIN_SKILLS_ASSET).use { readZipEntries(it) }
+            }
+        }.onFailure {
+            // Nothing to install, and do not write the marker, so a later build
+            // or a repaired copy still gets unpacked.
+            Log.i(TAG, "$BUILTIN_SKILLS_ASSET not readable (${it.message}); skipping")
+        }.getOrNull() ?: return
+
+        // Group by top-level directory; a skill is a directory holding SKILL.md.
+        val grouped = entries.asSequence()
+            .filter { !it.isDirectory }
+            .groupBy { it.name.substringBefore('/') }
+            .filter { (id, files) ->
+                id.isNotBlank() && files.any { f -> f.name.endsWith("/SKILL.md") }
+            }
+
+        var written = 0
+        for ((id, files) in grouped) {
+            val dir = File(skillsDir, id)
+            if (dir.exists()) continue // never clobber a user-edited skill
+            dir.mkdirs()
+            var wroteAny = false
+            for (e in files) {
+                val rel = e.name.removePrefix("$id/")
+                if (rel.isBlank() || rel.startsWith("/") || ".." in rel.split('/')) continue
+                val target = File(dir, rel)
+                runCatching {
+                    target.parentFile?.mkdirs()
+                    target.writeBytes(e.data)
+                }.onFailure { Log.w(TAG, "bundled skill $id/$rel: ${it.message}") }
+                    .onSuccess { wroteAny = true }
+            }
+            if (wroteAny) written++ else dir.deleteRecursively()
+        }
+
+        skillsDir.mkdirs()
+        // Stamp carries the source identity: replacing the shared zip is picked up
+        // on the next launch even when BUILTIN_SKILLS_VERSION did not change.
+        val identity = runCatching {
+            if (source != null) "${source.length}:${source.lastModified()}" else stamp
+        }.getOrDefault(stamp)
+        runCatching { marker.writeText("$stamp|$identity") }
+        Log.i(TAG, "installBundledSkillPackage: materialized $written/${grouped.size} skills (v$stamp)")
+        if (written > 0) requestReload("bundled_skills.installed", force = true)
+    }
+
+    private fun installBundledSkillCreator() {
         val bundledId = "skill-creator"
         val bundledVersion = "2.0.0"
         val existing = _skills.value.find { it.id == bundledId }

@@ -557,7 +557,7 @@ private fun MarkdownPreview(item: FileItem, onLink: (String) -> Unit) {
             ),
         ) }
         else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Loading...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.common_loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -1266,7 +1266,7 @@ private fun FileInfoView(item: FileItem) {
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    "Preview not available",
+                    stringResource(R.string.file_preview_unavailable),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

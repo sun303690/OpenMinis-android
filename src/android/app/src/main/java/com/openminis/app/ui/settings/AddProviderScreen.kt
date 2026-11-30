@@ -75,7 +75,10 @@ import com.openminis.app.data.model.ProviderInstance
 import com.openminis.app.data.model.ProviderType
 import com.openminis.app.data.repository.ProviderRepository
 import com.openminis.app.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import com.openminis.app.ui.components.MinisButton
 import com.openminis.app.ui.components.RowLabel
@@ -87,11 +90,42 @@ private enum class AddProviderStep {
     CONFIGURE,
 }
 
+/** Max time we wait on the first model fetch before opening the detail screen.
+ *  The fetch itself keeps running on the repository scope afterwards, so a
+ *  slow vendor never traps the user on the configure form. */
+private const val MODEL_FETCH_WAIT_MS = 15_000L
+
+/**
+ * [FIX-261105-open-models-after-save] Save already happened in the caller.
+ * Kick off the new provider's first model fetch, show a progress state, then
+ * hand its id to [onSaved] so the user lands on the model settings screen
+ * with the catalog already there — no "add, go back, re-open" round trip.
+ *
+ * The reconcile job belongs to the repository scope, so joining it from the
+ * screen's scope is safe: if this screen is popped the wait is cancelled but
+ * the fetch continues. [withTimeoutOrNull] bounds that wait.
+ */
+private fun saveAndOpenModels(
+    scope: CoroutineScope,
+    providerRepository: ProviderRepository,
+    instanceId: String,
+    onFetching: (Boolean) -> Unit,
+    onSaved: (String) -> Unit,
+) {
+    val job: Job = providerRepository.triggerAsyncModelReconcile(instanceId)
+    onFetching(true)
+    scope.launch {
+        withTimeoutOrNull(MODEL_FETCH_WAIT_MS) { job.join() }
+        onFetching(false)
+        onSaved(instanceId)
+    }
+}
+
 @Composable
 fun AddProviderScreen(
     providerRepository: ProviderRepository,
     onBack: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: (String) -> Unit,
 ) {
     var step by remember { mutableStateOf(AddProviderStep.CHOOSE_TYPE) }
     var selectedType by remember { mutableStateOf<ProviderType?>(null) }
@@ -437,7 +471,7 @@ private fun ConfigureProviderScreen(
     providerRepository: ProviderRepository,
     voiceTemplate: com.openminis.app.data.model.VoiceProviderTemplate? = null,
     onBack: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: (String) -> Unit,
 ) {
     // Compute default label with auto-increment (e.g. "OpenAI", "OpenAI 2", ...)
     // A voice template preseeds its vendor name instead of the protocol name.
@@ -533,7 +567,7 @@ private fun ColumnScope.ApiKeyConfigSection(
     // [T-android-provider-voice] Voice templates carry their own v1-suffix
     // policy (e.g. MiMo appends /v1, ElevenLabs must not). null = type default.
     initialAppendV1: Boolean? = null,
-    onSaved: () -> Unit,
+    onSaved: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var showApiKeyPlaintext by remember { mutableStateOf(false) }
@@ -542,6 +576,9 @@ private fun ColumnScope.ApiKeyConfigSection(
     }
     // OpenAI API Format: false = Chat Completions, true = Responses API
     var useResponsesAPI by remember { mutableStateOf(false) }
+    // [FIX-261105-open-models-after-save] Progress while the first model
+    // fetch runs, before we jump into the new provider's model settings.
+    var isFetchingModels by remember { mutableStateOf(false) }
 
     // ── Credential ──────────────────────────────────────────────────────
     val keyPlaceholder = when (providerType) {
@@ -682,12 +719,17 @@ private fun ColumnScope.ApiKeyConfigSection(
             if (apiKey.isNotBlank()) {
                 providerRepository.saveApiKey(instance.id, apiKey.trim())
             }
-            // Auto-refresh models (fetches from API or falls back to models.dev).
-            // [T-provider-refresh-outlives-screen] (GH#265) On the repository's
-            // scope: onSaved() pops this screen on the next line, which cancels
-            // rememberCoroutineScope() and used to kill the fetch before it ran.
-            providerRepository.triggerAsyncModelReconcile(instance.id)
-            onSaved()
+            // [FIX-261105-open-models-after-save] Fetch the catalog right here
+            // and, once it lands, open the new provider's model settings.
+            // onSaved() used to just pop back to the list, forcing the user to
+            // re-open the provider before they could pick or test any model.
+            saveAndOpenModels(
+                scope = scope,
+                providerRepository = providerRepository,
+                instanceId = instance.id,
+                onFetching = { isFetchingModels = it },
+                onSaved = onSaved,
+            )
         },
         modifier = Modifier
             .fillMaxWidth()
@@ -697,12 +739,23 @@ private fun ColumnScope.ApiKeyConfigSection(
         // (custom base URL filled in) — ollama / LM Studio / LiteLLM /
         // private relays need no key. Official endpoints and OAuth flows
         // keep requiring a credential. Mirrors iOS AddProviderView.
-        enabled = apiKey.isNotBlank() || (
+        enabled = !isFetchingModels && (apiKey.isNotBlank() || (
             customBaseURL.isNotBlank() &&
                 (providerType == ProviderType.openAI || providerType == ProviderType.anthropic)
-        ),
+        )),
     ) {
-        Text(stringResource(R.string.provider_list_add_provider))
+        if (isFetchingModels) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.add_provider_fetching_models))
+            }
+        } else {
+            Text(stringResource(R.string.provider_list_add_provider))
+        }
     }
 }
 
@@ -711,7 +764,7 @@ private fun ColumnScope.OAuthConfigSection(
     providerType: ProviderType,
     label: String,
     providerRepository: ProviderRepository,
-    onSaved: () -> Unit,
+    onSaved: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -720,6 +773,9 @@ private fun ColumnScope.OAuthConfigSection(
     var isAuthenticated by remember { mutableStateOf(false) }
     var maskedToken by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    // [FIX-261105-open-models-after-save] Progress while the first model
+    // fetch runs before jumping into the model settings.
+    var isFetchingModels by remember { mutableStateOf(false) }
 
     // Manual OAuth token entry state
     var manualToken by remember { mutableStateOf("") }
@@ -838,18 +894,33 @@ private fun ColumnScope.OAuthConfigSection(
                     credentialType = ProviderCredential.oauth,
                 )
                 providerRepository.addInstance(instance)
-                // Auto-refresh models (fetches from API or falls back to models.dev).
-                // [T-provider-refresh-outlives-screen] (GH#265) Not on this
-                // screen's scope — onSaved() pops the screen and would cancel it,
-                // leaving an OAuth provider on the stale built-in catalog.
-                providerRepository.triggerAsyncModelReconcile(instance.id)
-                onSaved()
+                // [FIX-261105-open-models-after-save] Same as the API-key path:
+                // fetch the catalog, then open the model settings directly.
+                saveAndOpenModels(
+                    scope = scope,
+                    providerRepository = providerRepository,
+                    instanceId = instance.id,
+                    onFetching = { isFetchingModels = it },
+                    onSaved = onSaved,
+                )
             },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
+            enabled = !isFetchingModels,
         ) {
-            Text(stringResource(R.string.add_provider_save_provider))
+            if (isFetchingModels) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.add_provider_fetching_models))
+                }
+            } else {
+                Text(stringResource(R.string.add_provider_save_provider))
+            }
         }
     } else {
         // ── Sign In ────────────────────────────────────────────────────
@@ -1094,16 +1165,33 @@ private fun ColumnScope.OAuthConfigSection(
                 providerRepository.addInstance(instance)
                 // Store the manual token as API key — ProviderFactory uses loadApiKey() for all credential types
                 providerRepository.saveApiKey(instance.id, manualToken.trim())
-                // [T-provider-refresh-outlives-screen] (GH#265) Survives onSaved()'s pop.
-                providerRepository.triggerAsyncModelReconcile(instance.id)
-                onSaved()
+                // [FIX-261105-open-models-after-save] Fetch then open the
+                // model settings directly (same as the other two save paths).
+                saveAndOpenModels(
+                    scope = scope,
+                    providerRepository = providerRepository,
+                    instanceId = instance.id,
+                    onFetching = { isFetchingModels = it },
+                    onSaved = onSaved,
+                )
             },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            enabled = manualToken.isNotBlank(),
+            enabled = !isFetchingModels && manualToken.isNotBlank(),
         ) {
-            Text(stringResource(R.string.provider_list_add_provider))
+            if (isFetchingModels) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.add_provider_fetching_models))
+                }
+            } else {
+                Text(stringResource(R.string.provider_list_add_provider))
+            }
         }
         }  // end: manual configuration, hidden for Copilot
     }

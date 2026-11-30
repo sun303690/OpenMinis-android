@@ -184,21 +184,37 @@ object SoulMDParser {
 }
 
 /**
- * Result of a SOUL.md body length check. The hard limit depends on what
- * language the body is written in — Chinese / Japanese / Korean text is
- * information-dense per character so the cap is in chars, while English /
- * other Latin-alphabet text is capped by word count.
+ * [T-android-soul-no-limit] A pure MEASUREMENT of a personality body.
  *
- * Mirrors `SoulStore.isOverLimit(_:)` on iOS. The associated value carries
- * the observed magnitude and the matching cap so callers can surface a
- * precise "your body is N / max M" message.
+ * There is no cap. Earlier builds rejected an over-limit body at the Save
+ * button, refused it from `minis-config set soul.body`, and — worst — silently
+ * dropped the whole personality at prompt-build time, so a long body looked
+ * like "the app forgot my settings" rather than "my text is long". The
+ * personality is the one piece of text the user owns outright; the app has no
+ * business truncating or refusing it.
+ *
+ * What remains is the count, so the editor can still show "1,234 chars" /
+ * "812 words" as a non-blocking indicator. [SoulBodyStats.of] picks the unit
+ * by the same CJK-ratio rule that used to pick the cap: CJK-leaning text is
+ * dense per character, Latin text is naturally counted in words.
+ *
+ * `isOverLimit` is retained ONLY as a deprecated alias that is always false,
+ * so an old call site that still asks the question cannot reintroduce a block.
+ * Do not add a new caller for it.
  */
-sealed class SoulBodyLimitCheck {
-    object Ok : SoulBodyLimitCheck()
-    data class OverLimitChinese(val chars: Int, val cap: Int) : SoulBodyLimitCheck()
-    data class OverLimitEnglish(val words: Int, val cap: Int) : SoulBodyLimitCheck()
+data class SoulBodyStats(
+    /** Code points (CJK-leaning body) or whitespace-delimited words (otherwise). */
+    val amount: Int,
+    /** "chars" for a CJK-leaning body, "words" otherwise. */
+    val unit: Unit,
+) {
+    enum class Unit { CHARS, WORDS }
 
-    val isOverLimit: Boolean get() = this !is Ok
+    @Deprecated(
+        "The personality body has no length limit — this is always false.",
+        ReplaceWith("false"),
+    )
+    val isOverLimit: Boolean get() = false
 }
 
 /**
@@ -211,10 +227,28 @@ object SoulStore {
 
     private const val TAG = "SoulStore"
     private const val FILE_NAME = "SOUL.md"
-    private const val MEMORY_SUBDIR = "minis-global/memory"
+    internal const val MEMORY_SUBDIR = "minis-global/memory"
 
+    /**
+     * `SOUL.md` — the file backing the DEFAULT persona.
+     *
+     * [T-android-multi-persona] The path is unchanged on purpose: it is what
+     * every pre-persona build, `minis-config soul.*`, the backup's memory
+     * category and the user's own file browser all know as "the personality".
+     * Additional personas live in `souls/<id>.md` — see [PersonaStore].
+     */
     fun fileLocation(context: Context): File =
         File(File(context.filesDir, MEMORY_SUBDIR), FILE_NAME)
+
+    /**
+     * The file backing persona [id]: `SOUL.md` for the default persona,
+     * `souls/<id>.md` otherwise.
+     */
+    fun fileLocation(context: Context, id: String?): File {
+        val safe = PersonaStore.sanitizeId(id)
+        if (safe.isEmpty() || safe == PersonaStore.DEFAULT_PERSONA_ID) return fileLocation(context)
+        return File(PersonaStore.soulsDir(context), "$safe.md")
+    }
 
     /**
      * [T-android-soul-icon-sidecar] The PNG holding the avatar's bytes, beside
@@ -238,39 +272,51 @@ object SoulStore {
      *     copies every file it finds, so a sibling PNG IS backed up.
      *   - Sync: Android has no SOUL sync path at all (SoulV2 is iOS/iCloud).
      */
-    fun iconFileLocation(context: Context): File =
-        File(File(context.filesDir, MEMORY_SUBDIR), SoulIcon.SIDECAR_NAME)
-
-    // -- Body length rules (language-aware) ----------------------------
-    //
-    // The personality body has a hard cap applied at every write surface
-    // (Settings UI Save button, minis-config writer, and the
-    // prompt-build-time fallback in `SystemPromptBuilder`). The cap is
-    // language-dependent: CJK text is information-dense per character so
-    // 1600 chars is the limit; Latin / mixed text gets a 1000-word cap.
-    // (T-soul-body-limit-2000 — both axes doubled from 800 / 500 to align
-    //  with iOS bumping its single 1000→2000 token cap.)
-    //
-    // CJK ratio of 30% switches the rule. A body whose CJK glyphs make up
-    // more than 30% of all unicode code points is treated as CJK-leaning
-    // and counted by character; anything at-or-below 30% is counted by
-    // word. 30% is the lowest watermark at which Chinese / Japanese
-    // clearly dominates — high enough to ignore stray CJK quotes or
-    // proper nouns in an English document, low enough that a majority-CJK
-    // paragraph with a few inline English terms still counts as CJK.
-
-    const val CJK_RATIO_THRESHOLD: Double = 0.3
-    const val CHINESE_CHAR_LIMIT: Int = 1600
-    const val ENGLISH_WORD_LIMIT: Int = 1000
+    fun iconFileLocation(context: Context): File = iconFileLocation(context, null)
 
     /**
-     * Classify [body] under the language-aware length rules above. Empty
-     * / whitespace-only bodies always return [SoulBodyLimitCheck.Ok].
+     * The icon sidecar for persona [id]. The default persona keeps the
+     * original `SOUL.icon.png` name next to `SOUL.md`; every other persona gets
+     * `souls/<id>.icon.png` so two personas never fight over one file.
      */
-    fun isOverLimit(body: String): SoulBodyLimitCheck {
-        val trimmed = body.trim()
-        if (trimmed.isEmpty()) return SoulBodyLimitCheck.Ok
+    fun iconFileLocation(context: Context, id: String?): File {
+        val safe = PersonaStore.sanitizeId(id)
+        return if (safe.isEmpty() || safe == PersonaStore.DEFAULT_PERSONA_ID) {
+            File(File(context.filesDir, MEMORY_SUBDIR), SoulIcon.SIDECAR_NAME)
+        } else {
+            File(PersonaStore.soulsDir(context), "$safe.${SoulIcon.SIDECAR_NAME}")
+        }
+    }
 
+    // -- Body measurement (no limit) -----------------------------------
+    //
+    // [T-android-soul-no-limit] There is NO cap on the personality body any
+    // more. It used to be enforced in three places at once — the Settings
+    // Save button was disabled, `minis-config set soul.body` returned
+    // InvalidValue, and SystemPromptBuilder threw the body away at
+    // prompt-build time — so a long body produced three different silent
+    // failures depending on which door it came in through. All three are
+    // gone. Personality text is the user's; it is stored and injected
+    // verbatim.
+    //
+    // What is kept is the COUNT, for the non-blocking indicator under the
+    // editor. The unit is picked by a CJK-ratio rule (unchanged): CJK text is
+    // information-dense per character, Latin text reads naturally in words.
+    //
+    // CJK ratio of 30% switches the unit. A body whose CJK glyphs make up more
+    // than 30% of all unicode code points is counted by character; anything
+    // at-or-below 30% is counted by word. 30% is the lowest watermark at which
+    // Chinese / Japanese clearly dominates — high enough to ignore stray CJK
+    // quotes or proper nouns in an English document, low enough that a
+    // majority-CJK paragraph with a few inline English terms still counts as
+    // CJK.
+
+    const val CJK_RATIO_THRESHOLD: Double = 0.3
+
+    /** True when [body] reads as CJK-leaning, i.e. it is counted in characters. */
+    fun isCJKLeaning(body: String): Boolean {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return false
         var cjk = 0
         var total = 0
         var i = 0
@@ -280,22 +326,30 @@ object SoulStore {
             if (isCJKCodePoint(cp)) cjk += 1
             i += Character.charCount(cp)
         }
-        val ratio = if (total > 0) cjk.toDouble() / total else 0.0
-        return if (ratio > CJK_RATIO_THRESHOLD) {
+        return total > 0 && cjk.toDouble() / total > CJK_RATIO_THRESHOLD
+    }
+
+    /**
+     * Measure [body] for display. Never rejects, never truncates — an empty
+     * body measures as 0 words, which renders as "0" rather than as an error.
+     */
+    fun measure(body: String): SoulBodyStats {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return SoulBodyStats(0, SoulBodyStats.Unit.WORDS)
+        return if (isCJKLeaning(trimmed)) {
             // Code-point count — closest analogue to iOS grapheme cluster
             // count for the CJK ranges we care about (no combining marks
             // / no flag emojis in Han/Kana/Hangul). Bytes / UTF-16 code
             // units would over-count surrogate-pair CJK extensions.
-            val chars = trimmed.codePointCount(0, trimmed.length)
-            if (chars > CHINESE_CHAR_LIMIT) SoulBodyLimitCheck.OverLimitChinese(chars, CHINESE_CHAR_LIMIT)
-            else SoulBodyLimitCheck.Ok
+            SoulBodyStats(trimmed.codePointCount(0, trimmed.length), SoulBodyStats.Unit.CHARS)
         } else {
             // Whitespace-delimited word count. `split(Regex("\\s+"))` on
             // a trimmed string collapses consecutive whitespace into a
             // single delimiter.
-            val words = trimmed.split(Regex("\\s+")).count { it.isNotEmpty() }
-            if (words > ENGLISH_WORD_LIMIT) SoulBodyLimitCheck.OverLimitEnglish(words, ENGLISH_WORD_LIMIT)
-            else SoulBodyLimitCheck.Ok
+            SoulBodyStats(
+                trimmed.split(Regex("\\s+")).count { it.isNotEmpty() },
+                SoulBodyStats.Unit.WORDS,
+            )
         }
     }
 
@@ -356,34 +410,47 @@ lang: "auto"
 """
 
     /**
-     * Create SOUL.md with [DEFAULT_CONTENT] iff it does not exist yet.
-     * Safe to call on every launch — never overwrites existing user edits.
+     * Create the default persona's SOUL.md with [DEFAULT_CONTENT] iff it does
+     * not exist yet, then make sure the persona index does. Safe to call on
+     * every launch — never overwrites existing user edits.
+     *
+     * [T-android-multi-persona] Also the whole of the "old SOUL.md becomes the
+     * default persona" migration: because the default persona IS `SOUL.md`, an
+     * existing file needs no copy, no rewrite and no icon move. Its content and
+     * its `SOUL.icon.png` stay exactly where they were.
      */
     fun ensureExists(context: Context) {
         val file = fileLocation(context)
-        if (file.exists()) return
-        try {
-            file.parentFile?.mkdirs()
-            file.writeText(DEFAULT_CONTENT)
-            AppLogger.info(TAG, "seeded SOUL.md at ${file.absolutePath}")
-        } catch (t: Throwable) {
-            AppLogger.warning(TAG, "ensureExists failed: ${t.message}")
+        if (!file.exists()) {
+            try {
+                file.parentFile?.mkdirs()
+                file.writeText(DEFAULT_CONTENT)
+                AppLogger.info(TAG, "seeded SOUL.md at ${file.absolutePath}")
+            } catch (t: Throwable) {
+                AppLogger.warning(TAG, "ensureExists failed: ${t.message}")
+            }
         }
+        PersonaStore.ensureReady(context)
     }
 
+    /** Read + parse the default persona (`SOUL.md`). */
+    fun load(context: Context): SoulFile? = load(context, null)
+
     /**
-     * Read + parse the current SOUL.md. Returns null when the file is
-     * missing or unreadable; an empty body parses to default-meta with
-     * empty body and callers may treat that as "fall back to default".
+     * Read + parse persona [id]. A null / blank / default id reads `SOUL.md`.
+     * Returns null when the file is missing or unreadable; an empty body
+     * parses to default-meta with an empty body and callers may treat that as
+     * "fall back to default".
      */
-    fun load(context: Context): SoulFile? {
-        val file = fileLocation(context)
+    fun load(context: Context, id: String?): SoulFile? {
+        val pid = PersonaStore.sanitizeId(id).ifEmpty { PersonaStore.DEFAULT_PERSONA_ID }
+        val file = fileLocation(context, pid)
         if (!file.exists()) return null
         return try {
             val parsed = SoulMDParser.parse(file.readText())
-            parsed.copy(metadata = parsed.metadata.copy(icon = resolveIconForRead(context, parsed.metadata.icon)))
+            parsed.copy(metadata = parsed.metadata.copy(icon = resolveIconForRead(context, pid, parsed.metadata.icon)))
         } catch (t: Throwable) {
-            AppLogger.warning(TAG, "SOUL.md load failed: ${t.message}")
+            AppLogger.warning(TAG, "persona '$pid' load failed: ${t.message}")
             null
         }
     }
@@ -404,25 +471,31 @@ lang: "auto"
      * classified as unsupported and shown as a broken value, whereas "" is the
      * well-defined "no icon, use the default sparkle".
      */
-    private fun resolveIconForRead(context: Context, raw: String): String {
+    private fun resolveIconForRead(context: Context, id: String, raw: String): String {
         if (!SoulIcon.isSidecarRef(raw)) return raw
-        val png = runCatching { iconFileLocation(context).takeIf { it.isFile }?.readBytes() }.getOrNull()
+        val png = runCatching { iconFileLocation(context, id).takeIf { it.isFile }?.readBytes() }.getOrNull()
         if (png == null || png.isEmpty()) {
-            AppLogger.warning(TAG, "SOUL icon sidecar missing or unreadable — treating as no icon")
+            AppLogger.warning(TAG, "SOUL icon sidecar for '$id' missing or unreadable — treating as no icon")
             return ""
         }
         return SoulIcon.dataUri(png)
     }
 
-    /** Atomic write through a `.tmp` sibling, then rename. */
-    fun save(context: Context, file: SoulFile) {
-        val target = fileLocation(context)
+    /** Atomic write of the default persona through a `.tmp` sibling, then rename. */
+    fun save(context: Context, file: SoulFile) = save(context, null, file)
+
+    /** Atomic write of persona [id] through a `.tmp` sibling, then rename. */
+    fun save(context: Context, id: String?, file: SoulFile) {
+        val pid = PersonaStore.sanitizeId(id).ifEmpty { PersonaStore.DEFAULT_PERSONA_ID }
+        val target = fileLocation(context, pid)
         target.parentFile?.mkdirs()
         // [T-android-soul-icon-sidecar] Move the bytes out to the sidecar and
         // store its NAME in the frontmatter. What goes on disk changes; what
         // callers hold in memory does not — `file` is untouched, and the
         // cached metadata below still carries the data URI.
-        val onDisk = file.copy(metadata = file.metadata.copy(icon = persistIconSidecar(context, file.metadata.icon)))
+        val onDisk = file.copy(
+            metadata = file.metadata.copy(icon = persistIconSidecar(context, pid, file.metadata.icon)),
+        )
         val text = SoulMDParser.serialize(onDisk)
         val tmp = File(target.parentFile, "${target.name}.tmp")
         tmp.writeText(text)
@@ -433,7 +506,11 @@ lang: "auto"
             target.writeText(text)
             tmp.delete()
         }
-        _cachedMetadata.value = file.metadata
+        // Only the DEFAULT persona drives the global cached identity: the chat
+        // header / bubble avatar read it, and a session that picked another
+        // persona reads its own file, so overwriting the cache from a non-
+        // default save would make unbound chats show the wrong name.
+        if (pid == PersonaStore.DEFAULT_PERSONA_ID) _cachedMetadata.value = file.metadata
     }
 
     /**
@@ -446,8 +523,8 @@ lang: "auto"
      * frontmatter at a file that does not exist, and the next load would
      * resolve it to "" — silently losing the icon.
      */
-    private fun persistIconSidecar(context: Context, icon: String): String {
-        val sidecar = iconFileLocation(context)
+    private fun persistIconSidecar(context: Context, id: String, icon: String): String {
+        val sidecar = iconFileLocation(context, id)
         val png = SoulIcon.pngBytes(icon)
         if (png == null) {
             // Emoji, empty, or already a sidecar ref: no image bytes to keep.
@@ -476,12 +553,20 @@ lang: "auto"
     val cachedMetadata: StateFlow<SoulMetadata> = _cachedMetadata.asStateFlow()
 
     /**
-     * Re-read SOUL.md into [cachedMetadata]. Call once at app launch
-     * (after [ensureExists]) and any time the file is rewritten outside
-     * of [save] (currently only the Settings UI uses save()).
+     * Re-read the default persona into [cachedMetadata]. Call once at app
+     * launch (after [ensureExists]) and any time `SOUL.md` is rewritten
+     * outside of [save] (currently only the Settings UI uses save()).
      */
-    fun refreshCache(context: Context) {
-        val parsed = load(context)
+    fun refreshCache(context: Context) = refreshCache(context, null)
+
+    /**
+     * Re-read persona [id] into [cachedMetadata]. Passing a non-default id
+     * repoints the GLOBAL cache, which is what the chat header wants after the
+     * user switches the persona of the session currently on screen; callers
+     * that just want the file read [load] instead.
+     */
+    fun refreshCache(context: Context, id: String?) {
+        val parsed = load(context, id)
         _cachedMetadata.value = parsed?.metadata ?: SoulMetadata.DEFAULT
     }
 }
@@ -565,8 +650,20 @@ object SystemPromptBuilder {
      * sentence alone is the safe fallback when SOUL.md is missing or
      * empty, matching pre-SOUL behavior.
      */
-    fun identitySection(context: Context): String {
-        val file = SoulStore.load(context)
+    fun identitySection(context: Context): String = identitySection(context, null)
+
+    /**
+     * Render the identity section for persona [personaId].
+     *
+     * [T-android-multi-persona] This is the ONE place the system prompt picks
+     * a personality, so it is where a per-session choice has to land: a
+     * session carrying `personaId = "p_ab12"` must get that persona's body,
+     * not the default's. A null / blank / deleted id reads the default, which
+     * is exactly the pre-persona behaviour — no session regresses.
+     */
+    fun identitySection(context: Context, personaId: String?): String {
+        val resolved = PersonaStore.resolve(context, personaId)
+        val file = SoulStore.load(context, resolved)
         val name = (file?.metadata?.name ?: SoulMetadata.DEFAULT.name)
             .trim()
             .ifEmpty { "Minis" }
@@ -579,8 +676,8 @@ object SystemPromptBuilder {
         // [T-soul-hint] Fixed hint telling the model how SOUL fields can be
         // changed. Always appended (with or without a personality body) so
         // the model never says "I can't change my personality". This hint
-        // is system-owned text and is NOT counted against the user-facing
-        // SOUL body length limit (#356 / 1000 EN words / 1600 CN chars).
+        // is system-owned text and is NOT part of the user's SOUL body, so it
+        // is not what the editor's counter measures.
         val soulEditHint =
             "---\n" +
             "SOUL.md fields (name / icon / style / lang / body) can be edited two ways:\n" +
@@ -609,20 +706,17 @@ object SystemPromptBuilder {
             return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
         }
 
-        // Reject (NOT truncate) bodies that exceed the language-aware
-        // limit. The old head/tail truncation silently dropped half the
-        // user's text — falling back to identity-only is the safer
-        // signal: the user notices the personality isn't taking effect,
-        // opens Settings, and sees the same red over-limit warning the
-        // Save button surfaces. Write paths already reject over-limit;
-        // this branch only triggers for an on-disk file written before
-        // this rule existed (or via shell / another device).
-        val check = SoulStore.isOverLimit(trimmed)
-        if (check.isOverLimit) {
-            AppLogger.warning(TAG, "personality body is over the language-aware limit ($check) — falling back to identity-only system prompt.")
-            return identityTrimmed + styleBlock(style) + "\n\n" + soulEditHint + "\n\n"
-        }
-
+        // [T-android-soul-no-limit] The body is injected VERBATIM — there is
+        // no length gate here any more.
+        //
+        // This branch used to measure the body against a language-aware cap
+        // and, when it exceeded it, drop the entire personality and return
+        // identity-only. That was the worst of the three enforcement points:
+        // the user's text was already on disk and the Save button had already
+        // accepted it, so the only symptom was "my personality stopped
+        // working", with nothing anywhere saying why. An over-long body is not
+        // an error condition — the model's context window is the real bound
+        // and the context meter already manages it.
         val personality = scrubInjections(trimmed)
 
         // Strip the trailing space we'd otherwise leave hanging at the

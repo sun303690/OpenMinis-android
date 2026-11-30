@@ -81,13 +81,16 @@ fun NetworkStatusBadges(onOpen: (String) -> Unit) {
 
 @Composable
 private fun Pill(icon: ImageVector, name: String, state: String, color: Color, onClick: () -> Unit) {
+    // [T-chat-a11y-labels] stringResource is @Composable but semantics {} is
+    // not, so resolve the localized label in the composable scope first.
+    val statusLabel = stringResource(R.string.cd_network_status, name, state)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .background(color.copy(alpha = 0.14f), CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 2.dp)
-            .semantics(mergeDescendants = true) { contentDescription = "$name, $state" },
+            .semantics(mergeDescendants = true) { contentDescription = statusLabel },
     ) {
         Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(10.dp))
         Spacer(Modifier.size(4.dp))

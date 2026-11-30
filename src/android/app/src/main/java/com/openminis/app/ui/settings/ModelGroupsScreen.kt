@@ -377,7 +377,7 @@ fun ModelGroupsScreen(
             text = {
                 Column {
                     Text(
-                        "Enter a name for the new model group.",
+                        stringResource(R.string.model_groups_name_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

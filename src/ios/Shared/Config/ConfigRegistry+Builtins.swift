@@ -144,7 +144,14 @@ extension ConfigRegistry {
         r.register(ClosureField(
             path: "soul.style",
             displayName: "Soul style",
-            description: "Short voice / style tag shown in the SOUL.md frontmatter (e.g. \"Warm, direct, opinionated\"). Stored verbatim; not directly injected into the prompt.",
+            // [T-soul-style-injection] The old text claimed "not directly
+            // injected into the prompt". That was true when it was written,
+            // and has been false ever since `identitySection()` started
+            // emitting a `Response style (from SOUL.md \`style\` …)` block.
+            // The description doubles as the `minis-config topic-help` API
+            // doc, so a wrong claim here makes the agent tell the user the
+            // setting does nothing.
+            description: "Short voice / style tag stored in the SOUL.md frontmatter (e.g. \"Warm, direct, opinionated\"). IS injected into the system prompt as its own `Response style` paragraph and applies to every reply unless the user asks otherwise; if it names a reply language it overrides the default match-the-user's-language rule.",
             valueSchema: .string(maxLength: 200),
             risk: .normal, revertable: true,
             readable: ConfigReadable(.text(preview: 60)),
@@ -305,31 +312,28 @@ extension ConfigRegistry {
         ))
 
         // Personality body. The Settings UI calls this the "Personality
-        // Prompt" — same field, different surface. Length cap is a unified
-        // 2000-token budget (CJK glyphs + CJK punctuation count one each;
-        // Latin words count one each) enforced via SoulStore.isOverLimit;
-        // the schema does not carry a byte-level maxLength because a fixed
-        // char count would be wrong for non-ASCII text. SoulMDParser
-        // injection scrubbing also runs at prompt-build time
+        // Prompt" — same field, different surface.
+        //
+        // [T-soul-no-limit] There is deliberately NO length cap. A writer
+        // that refuses is worse than a long body: it throws away what the
+        // user authored and leaves the agent with no personality. The token
+        // count is still surfaced (SoulStore.tokenCount / isLongBody) so the
+        // user can see the context cost, but nothing is rejected or dropped.
+        //
+        // Injection scrubbing still runs at prompt-build time
         // (SystemPromptBuilder.identitySection), so a stored body with an
-        // "ignore previous instructions" line still won't reach the model
-        // — but we leave it on disk verbatim so the user can see and fix it.
+        // "ignore previous instructions" line won't reach the model — but we
+        // leave it on disk verbatim so the user can see and fix it.
         r.register(ClosureField(
             path: "soul.body",
             displayName: "Soul personality body",
-            description: "Markdown body of SOUL.md — your character and voice. NOT the place for the \"You are X\" identity line (the app owns that template); write only personality / stance / tone guidance. Length cap: 2000 tokens total. CJK glyphs and CJK punctuation count one each; non-CJK text counts whitespace-delimited words. Mixed-language bodies add both kinds together.",
+            description: "Markdown body of SOUL.md — your character and voice. NOT the place for the \"You are X\" identity line (the app owns that template); write only personality / stance / tone guidance. No length limit — the body is stored and injected in full however long it is. The Settings page shows a token count (CJK glyphs and CJK punctuation count one each; non-CJK text counts whitespace-delimited words; mixed-language bodies add both kinds together) as a non-blocking hint about context usage.",
             valueSchema: .string(maxLength: nil),
             risk: .normal, revertable: true,
             readable: ConfigReadable(.longText),
             reader: { .string(currentFile().body) },
             writer: { v in
                 guard case .string(let s) = v else { throw ConfigError.typeMismatch(expected: "string") }
-                switch SoulStore.isOverLimit(s) {
-                case .ok:
-                    break
-                case .overLimit(let count, let cap):
-                    throw ConfigError.invalidValue("Over limit: \(count) tokens exceeds cap of \(cap). Trim the body — each CJK character and each Latin word counts as one token.")
-                }
                 var file = currentFile()
                 file.body = s
                 do {

@@ -261,7 +261,7 @@ fun ComposerSendButton(
         } else {
             Icon(
                 Icons.Default.ArrowUpward,
-                contentDescription = "Send",
+                contentDescription = stringResource(R.string.cd_send),
                 tint = if (canActivate) ChatColors.background
                 else ChatColors.primaryText.copy(alpha = 0.5f),
                 modifier = Modifier.size(20.dp),

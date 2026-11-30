@@ -81,6 +81,19 @@ data class ChatSessionEntity(
     /** The parent's `delegate_task` tool_use id that spawned this child, or
      *  null for a child created by `minis-scheduled --target child-of-current`. */
     @ColumnInfo(name = "parent_tool_use_id") val parentToolUseId: String? = null,
+    /**
+     * [T-android-multi-persona] Which persona this session's identity comes
+     * from — a stable persona id, never a display name, so renaming a persona
+     * does not silently re-point the session.
+     *
+     * NULL means "whatever the default persona is right now", which is exactly
+     * what every session created before personas existed meant; that is why
+     * the column is nullable and has no backfill. A non-null value that no
+     * longer resolves (persona deleted, backup partially restored) is also
+     * treated as the default at read time by [PersonaStore.resolve], so a
+     * stale id degrades instead of failing.
+     */
+    @ColumnInfo(name = "persona_id") val personaId: String? = null,
 ) {
     val isChild: Boolean get() = parentSessionId != null
 }

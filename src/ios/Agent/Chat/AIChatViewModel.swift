@@ -1538,6 +1538,17 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     /// Model group to bind when creating a new session (from long-press FAB).
     var initialGroupId: String?
 
+    /// [T-soul-multi-persona] The persona (SOUL) this chat uses. `nil` means
+    /// "follow the default persona", which is also what a session predating
+    /// personas has stored.
+    ///
+    /// Cached on the view model rather than read from `ChatStore` inside
+    /// `baseSystemPrompt` because that getter is synchronous and ChatStore is
+    /// an actor — the prompt would otherwise be built from the PREVIOUS
+    /// chat's persona for one turn after switching. Refreshed by
+    /// `refreshSessionSoulId()` on every session load.
+    var soulId: String?
+
     /// Currently active session ID — accessible from anywhere for minis:// URL resolution.
     /// Updated whenever a session is loaded.
     nonisolated(unsafe) static var activeSessionId: String?

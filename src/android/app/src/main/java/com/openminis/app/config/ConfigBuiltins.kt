@@ -1377,24 +1377,37 @@ internal object ConfigBuiltins {
     }
 
     private fun registerSoul(r: ConfigRegistry, context: Context) {
-        // Length cap is language-aware now (Chinese ≤ 800 chars OR
-        // English ≤ 500 words); see [com.openminis.app.agent.SoulStore.isOverLimit].
-        // No schema-level maxLength — a fixed char count would be wrong
-        // for either language. The writer below rejects over-limit with a
-        // precise [ConfigError.InvalidValue].
+        // [T-android-soul-no-limit] There is NO length cap on the personality
+        // body any more. It used to be rejected here with a precise
+        // InvalidValue, which meant a long body could be typed into the
+        // Settings editor (whose Save button accepted it) but never written by
+        // the tool — two doors, two different verdicts on identical text. The
+        // writer now stores whatever it is given; the editor's counter is a
+        // measurement, not a gate.
 
-        // Re-read SOUL.md every call so concurrent writes from Settings
-        // UI don't race with minis-config writes. Parse falls back to
+        // [T-android-multi-persona] Every legacy `soul.*` field keeps meaning
+        // EXACTLY what it meant before: the DEFAULT persona, i.e. `SOUL.md`.
+        // That is the whole compatibility contract — a script written against
+        // the single-persona build still edits the personality a chat with no
+        // explicit persona actually uses. `soul.profile` / `soul.profiles` are
+        // the two new, purely additive paths for the set itself.
+
+        // Re-read the persona file every call so concurrent writes from
+        // Settings UI don't race with minis-config writes. Parse falls back to
         // the canonical default content if the file was somehow deleted
         // between launches — same behavior as the Settings page.
         fun loadCurrent(): com.openminis.app.agent.SoulFile =
-            com.openminis.app.agent.SoulStore.load(context)
+            com.openminis.app.agent.SoulStore.load(context, com.openminis.app.agent.PersonaStore.DEFAULT_PERSONA_ID)
                 ?: com.openminis.app.agent.SoulMDParser.parse(
                     com.openminis.app.agent.SoulStore.DEFAULT_CONTENT
                 )
 
         fun saveCurrent(file: com.openminis.app.agent.SoulFile) {
-            com.openminis.app.agent.SoulStore.save(context, file)
+            com.openminis.app.agent.SoulStore.save(
+                context,
+                com.openminis.app.agent.PersonaStore.DEFAULT_PERSONA_ID,
+                file,
+            )
         }
 
         r.register(
@@ -1568,10 +1581,10 @@ internal object ConfigBuiltins {
             ClosureField(
                 path = "soul.body",
                 displayName = "Soul personality prompt",
-                description = "Personality / voice instructions injected as a block in the system prompt. Length cap is language-aware: Chinese ≤ ${com.openminis.app.agent.SoulStore.CHINESE_CHAR_LIMIT} chars OR English ≤ ${com.openminis.app.agent.SoulStore.ENGLISH_WORD_LIMIT} words (rule picked by the majority language). The writer also rejects prompt-injection patterns (\"ignore previous instructions\" etc.) — keep this to genuine character / tone guidance.",
-                // No schema maxLength because either character or word
-                // count is wrong for the *other* language. Both checks
-                // (length + injection) run in the writer below.
+                description = "Personality / voice instructions injected as a block in the system prompt. There is no length limit — write as much as the persona needs. The writer rejects prompt-injection patterns (\"ignore previous instructions\" etc.) — keep this to genuine character / tone guidance.",
+                // No schema maxLength: the body has no cap at all now, and a
+                // character-vs-word count would be wrong for the *other*
+                // language anyway. Only the injection check runs below.
                 valueSchema = ConfigSchema.Str(),
                 risk = ConfigRisk.SENSITIVE,
                 revertable = true,
@@ -1589,20 +1602,66 @@ internal object ConfigBuiltins {
                             "Body contains a prompt-injection pattern (\"ignore/disregard/forget … previous/prior instructions\"). SOUL.md is for personality, not instructions to the model."
                         )
                     }
-                    val check = com.openminis.app.agent.SoulStore.isOverLimit(raw)
-                    when (check) {
-                        is com.openminis.app.agent.SoulBodyLimitCheck.Ok -> Unit
-                        is com.openminis.app.agent.SoulBodyLimitCheck.OverLimitChinese ->
-                            throw ConfigError.InvalidValue(
-                                "Over limit: ${check.chars} Chinese chars exceeds cap of ${check.cap}. Either trim to ≤ ${check.cap} chars, or rewrite mostly in English to use the ≤ ${com.openminis.app.agent.SoulStore.ENGLISH_WORD_LIMIT}-word cap."
-                            )
-                        is com.openminis.app.agent.SoulBodyLimitCheck.OverLimitEnglish ->
-                            throw ConfigError.InvalidValue(
-                                "Over limit: ${check.words} English words exceeds cap of ${check.cap}. Either trim to ≤ ${check.cap} words, or rewrite mostly in Chinese to use the ≤ ${com.openminis.app.agent.SoulStore.CHINESE_CHAR_LIMIT}-char cap."
-                            )
-                    }
+                    // [T-android-soul-no-limit] No length check. The body is
+                    // stored exactly as given — the only thing rejected here is
+                    // a prompt-injection pattern, which is a safety rule rather
+                    // than a size one.
                     val cur = loadCurrent()
                     saveCurrent(cur.copy(body = raw))
+                },
+            )
+        )
+
+        // [T-android-multi-persona] The persona set, as two purely additive
+        // paths. Old `soul.*` fields are untouched and still address the
+        // default persona, so nothing that already scripts them changes.
+
+        r.register(
+            ReadOnlyField(
+                path = "soul.profiles",
+                displayName = "Soul profiles (summary)",
+                description = "Read-only list of every persona: its stable id, display name, and whether it is the default. `soul.*` (name / icon / style / lang / body) reads and writes the DEFAULT persona; use `soul.profile` to switch which one that is.",
+                valueSchema = ConfigSchema.Json,
+                reader = {
+                    val def = com.openminis.app.agent.PersonaStore.defaultId(context)
+                    ConfigValue.Arr(
+                        com.openminis.app.agent.PersonaStore.list(context).map { p ->
+                            ConfigValue.Obj(
+                                linkedMapOf(
+                                    "id" to ConfigValue.Str(p.id),
+                                    "name" to ConfigValue.Str(p.name),
+                                    "is_default" to ConfigValue.Bool(p.id == def),
+                                )
+                            )
+                        }
+                    )
+                },
+            )
+        )
+
+        r.register(
+            ClosureField(
+                path = "soul.profile",
+                displayName = "Default Soul profile",
+                description = "Which persona is the default — the one a chat uses when it hasn't chosen one, and the one `soul.name` / `soul.body` / … read and write. Accepts a persona id (from `get soul.profiles`) or an exact persona name. Read `soul.profiles` first to see what exists.",
+                valueSchema = ConfigSchema.Str(maxLength = 64),
+                risk = ConfigRisk.SENSITIVE,
+                revertable = true,
+                readable = ConfigReadable(ConfigValueFormatter.Text(), label = "Default persona"),
+                reader = {
+                    ConfigValue.Str(com.openminis.app.agent.PersonaStore.defaultId(context))
+                },
+                writer = { v ->
+                    val raw = (v as? ConfigValue.Str)?.value
+                        ?: throw ConfigError.TypeMismatch("string")
+                    val wanted = raw.trim()
+                    if (wanted.isEmpty()) throw ConfigError.InvalidValue("persona id or name required")
+                    val match = com.openminis.app.agent.PersonaStore.list(context)
+                        .firstOrNull { it.id == wanted || it.name.equals(wanted, ignoreCase = true) }
+                        ?: throw ConfigError.InvalidValue(
+                            "No persona named '$wanted'. Read `soul.profiles` for the available ids."
+                        )
+                    com.openminis.app.agent.PersonaStore.setDefault(context, match.id)
                 },
             )
         )

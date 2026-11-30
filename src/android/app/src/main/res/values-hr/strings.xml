@@ -292,7 +292,6 @@
     <string name="soul_section_preview">Pregled</string>
     <string name="soul_section_identity">Identitet</string>
     <string name="soul_section_personality">Prompt osobnosti</string>
-    <string name="soul_personality_footer">Uređuje se kao Markdown tijelo datoteke SOUL.md. Ograničenje duljine ovisi o jeziku: kineski ≤ 1600 znakova ILI engleski ≤ 1000 riječi (pravilo se bira prema prevladavajućem jeziku). Predugi tekstovi odbijaju se pri spremanju i zanemaruju pri izgradnji prompta.</string>
     <string name="soul_field_name">Ime</string>
     <string name="soul_field_style">Stil</string>
     <string name="soul_field_lang">Jezik</string>
@@ -302,10 +301,8 @@
     <string name="soul_body_placeholder">Opišite kako Agent treba zvučati, razmišljati i ponašati se…</string>
     <string name="soul_length_indicator">%1$d znakova</string>
     <string name="soul_count_zero">0 znakova</string>
-    <string name="soul_count_chars">%1$d / %2$d znakova</string>
-    <string name="soul_count_words">%1$d / %2$d riječi</string>
-    <string name="soul_over_limit_chinese">Preko ograničenja: %1$d / %2$d znakova. Kineski ≤ %2$d znakova ili engleski ≤ %3$d riječi.</string>
-    <string name="soul_over_limit_english">Preko ograničenja: %1$d / %2$d riječi. Kineski ≤ %3$d znakova ili engleski ≤ %2$d riječi.</string>
+    <string name="soul_count_chars">%1$d znakova</string>
+    <string name="soul_count_words">%1$d riječi</string>
     <string name="soul_save">Spremi</string>
     <string name="soul_cancel">Odustani</string>
     <string name="soul_ok">U redu</string>

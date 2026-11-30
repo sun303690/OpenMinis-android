@@ -77,6 +77,14 @@ extension ChatStore {
         // re-runs on already-migrated DBs don't emit duplicate-column errors.
         addColumnIfMissing(table: "sessions", column: "category", definition: "TEXT")
         addColumnIfMissing(table: "sessions", column: "model_binding", definition: "TEXT")
+        // [T-soul-multi-persona] Which persona this chat uses. NULL is the
+        // normal state for every session created before this existed (and for
+        // a fresh session) and means "use the default persona" — resolved at
+        // read time by `SoulPersonaStore.resolved(id:)`, never stored as a
+        // copied id, so changing the default affects those chats too. A
+        // NON-NULL value that no longer matches a persona (deleted, or a
+        // persona set lost in a restore) resolves to the default as well.
+        addColumnIfMissing(table: "sessions", column: "soul_id", definition: "TEXT")
         addColumnIfMissing(table: "sessions", column: "source", definition: "TEXT")
         addColumnIfMissing(table: "messages", column: "reasoning_content", definition: "TEXT")
         // [T-responses-echo-persist] Native reasoning items (OpenAI Responses

@@ -72,6 +72,8 @@ extension AIChatView {
             onSkills: { showSessionSkills = true },
             onMCPs: { showSessionMCPs = true },
             onMemories: { showSessionMemory = true },
+            // [T-soul-multi-persona] Which persona this chat uses.
+            onPersona: { showSessionPersona = true },
             setSpeakEnabled: { enabled in
                 cached.vm.speakEnabled = enabled
                 // Keep the persisted "Read replies" preference in lockstep.

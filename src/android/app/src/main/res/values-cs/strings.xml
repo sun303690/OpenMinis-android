@@ -268,7 +268,6 @@
     <string name="soul_section_preview">Náhled</string>
     <string name="soul_section_identity">Identita</string>
     <string name="soul_section_personality">Prompt osobnosti</string>
-    <string name="soul_personality_footer">Upravuje se jako tělo SOUL.md v Markdownu. Limit délky závisí na jazyce: čínština ≤ 1600 znaků NEBO angličtina ≤ 1000 slov (pravidlo se volí podle převažujícího jazyka). Text nad limit se při ukládání odmítne a při sestavování promptu ignoruje.</string>
     <string name="soul_field_name">Název</string>
     <string name="soul_field_style">Styl</string>
     <string name="soul_field_lang">Jazyk</string>
@@ -278,10 +277,8 @@
     <string name="soul_body_placeholder">Popiš, jak má agent znít, myslet a chovat se…</string>
     <string name="soul_length_indicator">Znaky: %1$d</string>
     <string name="soul_count_zero">Znaky: 0</string>
-    <string name="soul_count_chars">Znaky: %1$d / %2$d</string>
-    <string name="soul_count_words">Slova: %1$d / %2$d</string>
-    <string name="soul_over_limit_chinese">Překročen limit – znaky: %1$d / %2$d. Čínština ≤ %2$d znaků nebo angličtina ≤ %3$d slov.</string>
-    <string name="soul_over_limit_english">Překročen limit – slova: %1$d / %2$d. Čínština ≤ %3$d znaků nebo angličtina ≤ %2$d slov.</string>
+    <string name="soul_count_chars">Znaky: %1$d</string>
+    <string name="soul_count_words">Slova: %1$d</string>
     <string name="soul_save">Uložit</string>
     <string name="soul_cancel">Zrušit</string>
     <string name="soul_ok">OK</string>

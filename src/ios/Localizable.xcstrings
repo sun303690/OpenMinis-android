@@ -1,6 +1,70 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Select all" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Select all" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全选" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "全選" } }
+      }
+    },
+    "Select none" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Select none" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全不选" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "全不選" } }
+      }
+    },
+    "Self-check selected" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Self-check selected" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自检已选模型" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "自檢已選模型" } }
+      }
+    },
+    "%1$d / %2$d enabled for use" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$d / %2$d enabled for use" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%1$d / %2$d 已启用（可用于对话）" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%1$d / %2$d 已啟用（可用於對話）" } }
+      }
+    },
+    "Model self-check" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Model self-check" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "模型自检" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "模型自檢" } }
+      }
+    },
+    "Re-check" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Re-check" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新检测" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "重新檢測" } }
+      }
+    },
+    "Unavailable" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unavailable" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "不可用" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "不可用" } }
+      }
+    },
+    "No selected models" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No selected models" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未选择模型" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "未選擇模型" } }
+      }
+    },
+    "Select the models you want to use before running a self-check." : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Select the models you want to use before running a self-check." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在运行自检前，请先选择要使用的模型。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "在執行自檢前，請先選擇要使用的模型。" } }
+      }
+    },
+
     "" : {
 
     },

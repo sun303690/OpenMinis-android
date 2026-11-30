@@ -3037,7 +3037,7 @@ private fun RenderInlineMath(latex: String, fontSize: TextUnit) {
             )
             androidx.compose.foundation.Image(
                 bitmap = rendered.bitmap.asImageBitmap(),
-                contentDescription = "math: $latex",
+                contentDescription = stringResource(R.string.cd_math, latex),
                 modifier = Modifier.size(naturalWidthDp * fit, naturalHeightDp * fit),
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             )
@@ -3422,7 +3422,7 @@ private fun RenderMdVideo(block: MdBlock.Video) {
             }
             Icon(
                 imageVector = Icons.Filled.PlayCircleFilled,
-                contentDescription = "Play video",
+                contentDescription = stringResource(R.string.cd_play_video),
                 tint = Color.White.copy(alpha = 0.9f),
                 modifier = Modifier.size(56.dp),
             )

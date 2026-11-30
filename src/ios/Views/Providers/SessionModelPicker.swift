@@ -265,7 +265,7 @@ struct SessionModelDisplay {
     private func resolvedInstanceAndModel(forGroupId groupId: String) -> (instance: ProviderInstance, modelId: String)? {
         guard let group = store.group(for: groupId) else { return nil }
         let resolved = group.memberEntryIds.lazy.compactMap { eid -> (ProviderInstance, String)? in
-            guard let entry = store.entry(for: eid), !entry.isHidden,
+            guard let entry = store.entry(for: eid), !entry.isHidden, entry.isSelected,
                   let instance = store.instance(for: entry.providerInstanceId),
                   instance.isEnabled, instance.hasAnyCredential else { return nil }
             return (instance, entry.model.id)
@@ -280,7 +280,7 @@ struct SessionModelDisplay {
     private func resolvedDetail(forGroupId groupId: String) -> (providerLabel: String, modelName: String)? {
         guard let group = store.group(for: groupId) else { return nil }
         let resolved = group.memberEntryIds.lazy.compactMap { eid -> (ProviderInstance, ModelEntry)? in
-            guard let entry = store.entry(for: eid), !entry.isHidden,
+            guard let entry = store.entry(for: eid), !entry.isHidden, entry.isSelected,
                   let instance = store.instance(for: entry.providerInstanceId),
                   instance.isEnabled, instance.hasAnyCredential else { return nil }
             return (instance, entry)

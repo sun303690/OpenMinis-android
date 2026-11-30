@@ -253,7 +253,6 @@
     <string name="soul_section_preview">Pratonton</string>
     <string name="soul_section_identity">Identiti</string>
     <string name="soul_section_personality">Prompt Personaliti</string>
-    <string name="soul_personality_footer">Diedit sebagai badan Markdown bagi SOUL.md. Had panjang mengikut bahasa: bahasa Cina ≤ 1600 aksara ATAU bahasa Inggeris ≤ 1000 patah perkataan (peraturan dipilih berdasarkan bahasa majoriti). Kandungan yang melebihi had akan ditolak semasa disimpan dan diabaikan semasa prompt dibina.</string>
     <string name="soul_field_name">Nama</string>
     <string name="soul_field_style">Gaya</string>
     <string name="soul_field_lang">Bahasa</string>
@@ -263,10 +262,8 @@
     <string name="soul_body_placeholder">Terangkan cara Ejen sepatutnya bertutur, berfikir, dan bertindak…</string>
     <string name="soul_length_indicator">%1$d aksara</string>
     <string name="soul_count_zero">0 aksara</string>
-    <string name="soul_count_chars">%1$d / %2$d aksara</string>
-    <string name="soul_count_words">%1$d / %2$d patah perkataan</string>
-    <string name="soul_over_limit_chinese">Melebihi had: %1$d / %2$d aksara. Cina ≤ %2$d aksara atau Inggeris ≤ %3$d patah perkataan.</string>
-    <string name="soul_over_limit_english">Melebihi had: %1$d / %2$d patah perkataan. Cina ≤ %3$d aksara atau Inggeris ≤ %2$d patah perkataan.</string>
+    <string name="soul_count_chars">%1$d aksara</string>
+    <string name="soul_count_words">%1$d patah perkataan</string>
     <string name="soul_save">Simpan</string>
     <string name="soul_cancel">Batal</string>
     <string name="soul_ok">OK</string>

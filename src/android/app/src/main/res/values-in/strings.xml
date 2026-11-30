@@ -258,7 +258,6 @@
     <string name="soul_section_preview">Pratinjau</string>
     <string name="soul_section_identity">Identitas</string>
     <string name="soul_section_personality">Prompt Kepribadian</string>
-    <string name="soul_personality_footer">Diedit sebagai badan Markdown dari SOUL.md. Batas panjang menyesuaikan bahasa: bahasa Mandarin ≤ 1600 karakter ATAU bahasa Inggris ≤ 1000 kata (aturan dipilih berdasarkan bahasa yang dominan). Isi yang melebihi batas akan ditolak saat disimpan dan diabaikan saat prompt disusun.</string>
     <string name="soul_field_name">Nama</string>
     <string name="soul_field_style">Gaya</string>
     <string name="soul_field_lang">Bahasa</string>
@@ -268,10 +267,8 @@
     <string name="soul_body_placeholder">Jelaskan bagaimana Agen sebaiknya bertutur, berpikir, dan bersikap…</string>
     <string name="soul_length_indicator">%1$d karakter</string>
     <string name="soul_count_zero">0 karakter</string>
-    <string name="soul_count_chars">%1$d / %2$d karakter</string>
-    <string name="soul_count_words">%1$d / %2$d kata</string>
-    <string name="soul_over_limit_chinese">Melebihi batas: %1$d / %2$d karakter. Mandarin ≤ %2$d karakter atau Inggris ≤ %3$d kata.</string>
-    <string name="soul_over_limit_english">Melebihi batas: %1$d / %2$d kata. Mandarin ≤ %3$d karakter atau Inggris ≤ %2$d kata.</string>
+    <string name="soul_count_chars">%1$d karakter</string>
+    <string name="soul_count_words">%1$d kata</string>
     <string name="soul_save">Simpan</string>
     <string name="soul_cancel">Batal</string>
     <string name="soul_ok">OK</string>

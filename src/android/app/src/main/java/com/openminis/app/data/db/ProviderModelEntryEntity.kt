@@ -34,6 +34,11 @@ data class ProviderModelEntryEntity(
     @ColumnInfo(name = "overrides_json") val overridesJson: String? = null,
     @ColumnInfo(name = "is_custom") val isCustom: Int = 0,
     @ColumnInfo(name = "is_hidden") val isHidden: Int = 0,
+    // [T-android-model-selection] Whether the user has opted this model IN for
+    // use. Persisted (not derived from isHidden) so a selection survives restart.
+    // Old rows backfilled to 1 by MIGRATION_4_5 so an upgrade never disables a
+    // model the user already had.
+    @ColumnInfo(name = "is_selected") val isSelected: Int = 0,
     @ColumnInfo(name = "sort_order") val sortOrder: Int = 0,
     @ColumnInfo(name = "user_modified_at") val userModifiedAt: Long? = null,
 )

@@ -86,6 +86,10 @@ fun AddCustomModelScreen(
                     providerInstanceId = instanceId,
                     baseModel = model,
                     isCustom = true,
+                    // [T-android-model-selection] A custom model the user typed
+                    // in is explicitly wanted, so it is ON by default. Only
+                    // provider-listed models start OFF (the user opts in).
+                    isSelected = true,
                 )
                 providerRepository.addEntry(entry)
                 onBack()

@@ -177,8 +177,30 @@ struct ModelEntry: Identifiable, Codable, Hashable {
     /// User-editable overrides. Preserved across API refreshes.
     var overrides: ModelOverrides
     var isCustom: Bool
+    /// Hidden = "the user does not want to SEE this model anywhere".
     var isHidden: Bool
-    /// Timestamp of the last user modification to `overrides`, `isHidden`, or `isCustom`.
+
+    /// [T-model-selection] Selected = "the user wants to USE this model".
+    ///
+    /// Distinct from `isHidden` on purpose, and never derived from it:
+    ///   - `isHidden` is a visibility rule (a model the catalog is noisy with).
+    ///   - `isSelected` is an opt-in for usability (routing, pickers, groups).
+    /// A model can be visible-but-unselected (everything a provider lists
+    /// before the user picks), hidden-and-selected (the user picked it, then
+    /// hid it from lists — it must not silently become unusable), or neither.
+    /// Collapsing them into one flag is what made "hide" destroy routing.
+    ///
+    /// Default policy, and why it is asymmetric:
+    ///   - A model DISCOVERED by a refresh defaults to `false` — a provider
+    ///     can list 300 models and none of them are the user's choice yet.
+    ///   - A model the user ADDS BY HAND defaults to `true` — typing it in was
+    ///     the choice.
+    ///   - Data written before this field existed decodes to `true`, so an
+    ///     upgrade never empties anyone's picker (see `init(from:)`).
+    var isSelected: Bool
+
+    /// Timestamp of the last user modification to `overrides`, `isHidden`, `isCustom`,
+    /// or `isSelected`.
     /// Nil for legacy entries written before this field existed. Used by iCloud merge to
     /// resolve same-field conflicts (last-write-wins by timestamp) and to avoid applying
     /// stale override names from old devices that never stamped a modification time.
@@ -219,8 +241,31 @@ struct ModelEntry: Identifiable, Codable, Hashable {
     ///
     /// `absentSince` is intentionally absent from this list: it is a local
     /// observation about the provider, not something the user did.
+    /// [T-model-selection] A selection made on one device has to reach the
+    /// others, so `isSelected` feeds the sync filter too — with one condition.
+    ///
+    /// The condition exists because of what this predicate is FOR. It gates
+    /// the iCloud upload (CloudSyncEngine:1364) and the "local has unique
+    /// intent" check that decides whether to re-upload at all (:2465). That
+    /// check was rewritten from a UUID diff specifically to stop a ping-pong
+    /// loop: two devices each refresh independently, so each legitimately has
+    /// models the other doesn't, and if "local has an extra model" counted as
+    /// unique intent the two devices would re-upload forever.
+    ///
+    /// An unconditioned `isSelected` would reopen exactly that: every entry a
+    /// refresh created defaults to false, but EVERY pre-existing entry
+    /// migrates to true (see `init(from:)`), so on the upgrade the whole
+    /// catalog — including models only one device's fetch returned — would
+    /// suddenly qualify as user intent.
+    ///
+    /// `userModifiedAt` is stamped only by a real user action, so pairing the
+    /// two means "the user actively selected this" syncs, while "this entry
+    /// predates the field" does not. An entry the user modified some other
+    /// way (a rename, a hide) already qualified before this change, so
+    /// nothing that syncs today stops syncing.
     var isUserModified: Bool {
         isCustom || isHidden || !overrides.isEmpty
+            || (isSelected && userModifiedAt != nil)
     }
 
     /// Effective model as seen by the rest of the app: `baseModel` with `overrides` applied.
@@ -255,6 +300,13 @@ struct ModelEntry: Identifiable, Codable, Hashable {
         overrides: ModelOverrides = ModelOverrides(),
         isCustom: Bool = false,
         isHidden: Bool = false,
+        // [T-model-selection] Default TRUE: every caller that omits the
+        // argument is creating a model the user named themselves (custom add,
+        // import, migration), and for those "the user asked for it" is the
+        // correct answer. The ONE path that must pass false explicitly is the
+        // refresh path that turns an API listing into entries — see
+        // `ProviderConfigStore.replaceEntries`.
+        isSelected: Bool = true,
         userModifiedAt: Date? = nil,
         absentSince: Date? = nil
     ) {
@@ -264,6 +316,7 @@ struct ModelEntry: Identifiable, Codable, Hashable {
         self.overrides = overrides
         self.isCustom = isCustom
         self.isHidden = isHidden
+        self.isSelected = isSelected
         self.userModifiedAt = userModifiedAt
         self.absentSince = absentSince
     }
@@ -271,6 +324,8 @@ struct ModelEntry: Identifiable, Codable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case uuid, providerInstanceId, model, overrides, isCustom, isHidden, userModifiedAt
         case absentSince
+        // [T-model-selection]
+        case isSelected
     }
 
     // Decode with backwards compatibility: generate uuid if missing in old data,
@@ -283,6 +338,14 @@ struct ModelEntry: Identifiable, Codable, Hashable {
         self.overrides = try container.decodeIfPresent(ModelOverrides.self, forKey: .overrides) ?? ModelOverrides()
         self.isCustom = try container.decode(Bool.self, forKey: .isCustom)
         self.isHidden = try container.decode(Bool.self, forKey: .isHidden)
+        // [T-model-selection] `decodeIfPresent` + `?? true`: a payload written
+        // before this field existed (an old provider_config.json, an old
+        // backup, a CloudKit record from an older build, a downgrade export)
+        // has no `isSelected` key, and defaulting those to false would empty
+        // every picker on upgrade — every model the user was using would
+        // become unroutable at once. Absent means "not yet asked", and the
+        // only safe answer to that is "keep working as before".
+        self.isSelected = try container.decodeIfPresent(Bool.self, forKey: .isSelected) ?? true
         self.userModifiedAt = try container.decodeIfPresent(Date.self, forKey: .userModifiedAt)
         // [T-model-absence-grace] Decoded so the grace window survives a relaunch;
         // written only to the LOCAL config file (see encode(to:)).
@@ -299,6 +362,9 @@ struct ModelEntry: Identifiable, Codable, Hashable {
         }
         try container.encode(isCustom, forKey: .isCustom)
         try container.encode(isHidden, forKey: .isHidden)
+        // [T-model-selection] Encoded unconditionally (unlike `absentSince`)
+        // because selection IS user intent and has to travel.
+        try container.encode(isSelected, forKey: .isSelected)
         try container.encodeIfPresent(userModifiedAt, forKey: .userModifiedAt)
         // [T-model-absence-grace] Encoded so the grace window survives a
         // relaunch. It reaches the local config file only: the iCloud upload
@@ -318,6 +384,10 @@ struct ModelEntry: Identifiable, Codable, Hashable {
         lhs.overrides == rhs.overrides &&
         lhs.isCustom == rhs.isCustom &&
         lhs.isHidden == rhs.isHidden &&
+        // [T-model-selection] Part of equality so toggling a checkbox is
+        // seen as a change by everything that diffs before persisting
+        // (ProviderConfigDB's row-dirty check would otherwise never write it).
+        lhs.isSelected == rhs.isSelected &&
         lhs.userModifiedAt == rhs.userModifiedAt &&
         // [T-model-absence-grace] Part of equality so a change in availability
         // is seen as a change: callers that diff entries before persisting
@@ -333,6 +403,7 @@ struct ModelEntry: Identifiable, Codable, Hashable {
         hasher.combine(overrides)
         hasher.combine(isCustom)
         hasher.combine(isHidden)
+        hasher.combine(isSelected)
         hasher.combine(userModifiedAt)
         hasher.combine(absentSince)
     }

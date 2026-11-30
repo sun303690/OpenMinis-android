@@ -264,7 +264,6 @@
     <string name="soul_section_preview">預覽</string>
     <string name="soul_section_identity">身分</string>
     <string name="soul_section_personality">人格提示</string>
-    <string name="soul_personality_footer">以 SOUL.md 的 Markdown 內文形式編輯。長度上限依語言而定：中文不超過 1600 字，或英文不超過 1000 個單字（依內容的主要語言決定採用哪一條規則）。超過上限的內容在儲存時會被拒絕，並於組建提示時忽略。</string>
     <string name="soul_field_name">名稱</string>
     <string name="soul_field_style">風格</string>
     <string name="soul_field_lang">語言</string>
@@ -274,10 +273,8 @@
     <string name="soul_body_placeholder">描述 Agent 說話的口吻、思考方式與行為…</string>
     <string name="soul_length_indicator">%1$d 個字</string>
     <string name="soul_count_zero">0 個字</string>
-    <string name="soul_count_chars">%1$d / %2$d 個字</string>
-    <string name="soul_count_words">%1$d / %2$d 個單字</string>
-    <string name="soul_over_limit_chinese">已超出上限：%1$d / %2$d 個字。中文不超過 %2$d 個字，或英文不超過 %3$d 個單字。</string>
-    <string name="soul_over_limit_english">已超出上限：%1$d / %2$d 個單字。中文不超過 %3$d 個字，或英文不超過 %2$d 個單字。</string>
+    <string name="soul_count_chars">%1$d 個字</string>
+    <string name="soul_count_words">%1$d 個單字</string>
     <string name="soul_save">儲存</string>
     <string name="soul_cancel">取消</string>
     <string name="soul_ok">確定</string>

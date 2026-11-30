@@ -72,7 +72,14 @@ fun ProviderListScreen(
 ) {
     val config by providerRepository.config.collectAsState()
     val instances = config.instances
-    val groupedInstances = instances.groupBy { it.providerType }
+    // [T-android-provider-disabled-sort] Within each provider-type section the
+    // disabled ("已停用") instances sink to the BOTTOM, so the ones that can
+    // actually serve requests lead the section. Stable sort: the user's drag
+    // order is preserved inside each half.
+    val sortedInstances = instances.sortedWith(
+        compareByDescending<ProviderInstance> { it.isEnabled },
+    )
+    val groupedInstances = sortedInstances.groupBy { it.providerType }
     val context = LocalContext.current
 
     var showMenu by remember { mutableStateOf(false) }

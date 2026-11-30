@@ -253,7 +253,6 @@
     <string name="soul_section_preview">Visualização</string>
     <string name="soul_section_identity">Identidade</string>
     <string name="soul_section_personality">Prompt de personalidade</string>
-    <string name="soul_personality_footer">Editado como o corpo em Markdown do SOUL.md. O limite de tamanho depende do idioma: chinês com até 1600 caracteres OU inglês com até 1000 palavras (a regra é escolhida pelo idioma predominante). Conteúdo acima do limite é recusado ao salvar e ignorado na montagem do prompt.</string>
     <string name="soul_field_name">Nome</string>
     <string name="soul_field_style">Estilo</string>
     <string name="soul_field_lang">Idioma</string>
@@ -263,10 +262,8 @@
     <string name="soul_body_placeholder">Descreva como o Agente deve falar, pensar e se comportar…</string>
     <string name="soul_length_indicator">%1$d caracteres</string>
     <string name="soul_count_zero">0 caractere</string>
-    <string name="soul_count_chars">%1$d / %2$d caracteres</string>
-    <string name="soul_count_words">%1$d / %2$d palavras</string>
-    <string name="soul_over_limit_chinese">Limite excedido: %1$d / %2$d caracteres. Chinês com até %2$d caracteres ou inglês com até %3$d palavras.</string>
-    <string name="soul_over_limit_english">Limite excedido: %1$d / %2$d palavras. Chinês com até %3$d caracteres ou inglês com até %2$d palavras.</string>
+    <string name="soul_count_chars">%1$d caracteres</string>
+    <string name="soul_count_words">%1$d palavras</string>
     <string name="soul_save">Salvar</string>
     <string name="soul_cancel">Cancelar</string>
     <string name="soul_ok">OK</string>

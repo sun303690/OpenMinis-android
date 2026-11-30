@@ -444,6 +444,20 @@ interface ChatDao {
     @Query("UPDATE sessions SET source = :source WHERE id = :id")
     suspend fun updateSource(id: String, source: String?)
 
+    /**
+     * [T-android-multi-persona] Bind a session to a persona. `null` clears the
+     * binding back to "follow the default persona".
+     *
+     * `updated_at` is deliberately NOT touched: switching which persona a chat
+     * speaks as is not activity in that chat, and bumping it would reorder the
+     * session list under the user's finger.
+     */
+    @Query("UPDATE sessions SET persona_id = :personaId WHERE id = :id")
+    suspend fun updatePersonaId(id: String, personaId: String?)
+
+    @Query("SELECT persona_id FROM sessions WHERE id = :id")
+    suspend fun getPersonaId(id: String): String?
+
     // Messages: increment stream_interrupt_count
     @Query("UPDATE messages SET stream_interrupt_count = stream_interrupt_count + 1, updated_at = :updatedAt WHERE id = :id")
     suspend fun incrementStreamInterruptCount(id: String, updatedAt: Long = System.currentTimeMillis())

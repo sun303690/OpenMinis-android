@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WebAppShortcutEntity::class,
         FolderEntity::class,
     ],
-    version = 14,
+    version = 15,
     // [T-android-downgrade-compat] Kept ON so MigrationTestHelper and CI can
     // validate every migration (and its downgrade counterpart) against the
     // committed schema json. Without it the upgrade/downgrade chain has no
@@ -376,6 +376,43 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * [T-android-multi-persona] `sessions.persona_id` — which persona a
+         * session's identity comes from.
+         *
+         * One nullable TEXT column, no DEFAULT, no backfill, no index:
+         *   - NULL is the correct value for every pre-existing row (they were
+         *     all using the single SOUL.md, which is now the default persona),
+         *     so a backfill would be writing the value NULL already means.
+         *   - Personas are resolved per session on load, never queried by, so
+         *     there is nothing to index.
+         *
+         * No @ForeignKey (there is no personas table to reference — personas
+         * are files) and a stale id is resolved away at read time by
+         * [com.openminis.app.agent.PersonaStore.resolve], so deleting a
+         * persona cannot orphan a session into an error state.
+         */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sessions ADD COLUMN persona_id TEXT")
+            }
+        }
+
+        /**
+         * [T-android-multi-persona] Downgrade counterpart of
+         * [MIGRATION_14_15], deliberately a no-op — same contract as
+         * [MIGRATION_12_11] and [MIGRATION_13_12]: the column stays and an
+         * older build ignores it (Room binds by name). Dropping it would be
+         * the destructive choice for no benefit, and unlike
+         * [MIGRATION_14_13] there is no schema object the older build would
+         * reject.
+         */
+        val MIGRATION_15_14 = object : Migration(15, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Intentionally empty — see above.
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -390,7 +427,7 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
                         MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
                         MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_12, MIGRATION_12_11,
-                        MIGRATION_13_14, MIGRATION_14_13,
+                        MIGRATION_13_14, MIGRATION_14_13, MIGRATION_14_15, MIGRATION_15_14,
                     )
                     .build()
                     .also { INSTANCE = it }

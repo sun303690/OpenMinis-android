@@ -30,7 +30,18 @@ internal class ModelReconciler(
     private val lookup: (String) -> ProviderInstance?,
     private val refresh: suspend (ProviderInstance, Boolean) -> Unit,
 ) {
-    fun trigger(instanceId: String, forceRefresh: Boolean): Job = scope.launch {
+    /**
+     * [T-android-model-auto-check] Optional post-refresh hook, run on the same
+     * repository scope ONLY when the refresh itself succeeded — the auto-check
+     * must probe the freshly fetched list, not a stale one. Failures inside the
+     * hook are logged, never propagated (a failed auto-check must not read as
+     * a failed refresh).
+     */
+    fun trigger(
+        instanceId: String,
+        forceRefresh: Boolean,
+        afterRefresh: (suspend (ProviderInstance) -> Unit)? = null,
+    ): Job = scope.launch {
         val instance = lookup(instanceId)
         if (instance == null) {
             Log.i(TAG, "[ModelReconcile] $instanceId no longer exists; skipped")
@@ -39,6 +50,15 @@ internal class ModelReconciler(
         try {
             refresh(instance, forceRefresh)
             Log.i(TAG, "[ModelReconcile] refreshed ${instance.id} (${instance.providerType}) force=$forceRefresh")
+            if (afterRefresh != null) {
+                try {
+                    afterRefresh(instance)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.w(TAG, "[ModelReconcile] afterRefresh failed for ${instance.id}: ${e.javaClass.simpleName}: ${e.message}")
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

@@ -266,7 +266,6 @@
     <string name="soul_section_preview">Voorvertoning</string>
     <string name="soul_section_identity">Identiteit</string>
     <string name="soul_section_personality">Persoonlijkheidsprompt</string>
-    <string name="soul_personality_footer">Wordt bewerkt als de Markdown-tekst van SOUL.md. De lengtelimiet hangt af van de taal: Chinees ≤ 1600 tekens OF Engels ≤ 1000 woorden (de regel wordt gekozen op basis van de meest gebruikte taal). Te lange teksten worden bij opslaan geweigerd en bij het opbouwen van de prompt genegeerd.</string>
     <string name="soul_field_name">Naam</string>
     <string name="soul_field_style">Stijl</string>
     <string name="soul_field_lang">Taal</string>
@@ -276,10 +275,8 @@
     <string name="soul_body_placeholder">Beschrijf hoe de agent moet klinken, denken en zich gedragen…</string>
     <string name="soul_length_indicator">%1$d tekens</string>
     <string name="soul_count_zero">0 tekens</string>
-    <string name="soul_count_chars">%1$d / %2$d tekens</string>
-    <string name="soul_count_words">%1$d / %2$d woorden</string>
-    <string name="soul_over_limit_chinese">Limiet overschreden: %1$d / %2$d tekens. Chinees ≤ %2$d tekens of Engels ≤ %3$d woorden.</string>
-    <string name="soul_over_limit_english">Limiet overschreden: %1$d / %2$d woorden. Chinees ≤ %3$d tekens of Engels ≤ %2$d woorden.</string>
+    <string name="soul_count_chars">%1$d tekens</string>
+    <string name="soul_count_words">%1$d woorden</string>
     <string name="soul_save">Opslaan</string>
     <string name="soul_cancel">Annuleren</string>
     <string name="soul_ok">OK</string>

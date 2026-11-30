@@ -135,6 +135,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.DropdownMenu
@@ -338,6 +340,18 @@ internal fun ModelPickerSheet(
     // Model Group member pill).
     var quotaSheetInstanceId by remember { mutableStateOf<String?>(null) }
 
+    // [T-android-model-favorites] Favorited entries, persisted per device.
+    // Held in state so a star tap reorders the sheet in the same frame.
+    val pickerContext = androidx.compose.ui.platform.LocalContext.current
+    var favorites by remember {
+        mutableStateOf(com.openminis.app.data.ModelFavoritesPrefs.load(pickerContext))
+    }
+    fun toggleFavorite(entryId: String) {
+        favorites = (favorites - entryId).takeIf { it.size < favorites.size }
+            ?: (favorites + entryId)
+        com.openminis.app.data.ModelFavoritesPrefs.save(pickerContext, favorites)
+    }
+
     // [T-picker-search-debounce] Filter on the DEBOUNCED, normalized query,
     // not on every keystroke (iOS GH#271). `searchText` still drives the field
     // and the empty-state icon; only the search itself trails it.
@@ -353,14 +367,115 @@ internal fun ModelPickerSheet(
     // grouping entries by instance. This used to re-filter the whole entry
     // list once per provider on every keystroke, in composition, and log a
     // line per provider each time.
-    val baseSections = remember(config) {
-        val byInstance = config.modelEntries.asSequence()
-            .filter { !it.isHidden }
-            .groupBy { it.providerInstanceId }
-        config.instances
+    //
+    // [T-android-model-selection] The picker is the user's "switch model"
+    // surface. Two requirements must hold at the same time:
+    //   (1) after "自动检查可用模型", models the probe rejected must NOT be
+    //       offered — otherwise the self-check result is silently bypassed;
+    //   (2) when the current model goes bad, EVERY other model must stay
+    //       reachable — the old [T-android-picker-show-all-providers] bug was
+    //       exactly that the sheet emptied out and trapped the user.
+    //
+    // [FIX-261105-picker-trap] 1.15.10 tried to satisfy (1) by showing ONLY
+    // isSelected entries. That broke (2): freshly discovered models default to
+    // unselected, so on a provider where the user ticked only a few (or a probe
+    // deselected most), the switch list collapsed to "收藏 + 当前模型" with
+    // nothing to flee to — the very regression this comment exists to prevent.
+    //
+    // The distinction that satisfies BOTH is userModifiedAt. It is stamped
+    // ONLY when something actively changed an entry's state (updateEntry,
+    // setAllEntriesSelected, applySelectionResults) and stays null for a model
+    // that is merely "not ticked yet" — see ProviderRepository.applySelection
+    // Results, which now stamps even an already-unselected probe failure.
+    //   HIDE = unchecked AND actively excluded (probe-failed / user unticked)
+    //   SHOW = checked OR never actively touched OR the currently bound model
+    // Final fallback: if everything is excluded, show the full non-hidden
+    // catalogue, so the sheet can NEVER be empty.
+    // [T-android-model-favorites] Provider of the currently bound model, used
+    // to pull its section to the front. Null when nothing is bound.
+    val activeProviderInstanceId = activeEntryId?.let { id ->
+        config.modelEntries.find { it.id == id }?.providerInstanceId
+    }
+    val baseSections = remember(config, activeEntryId, favorites) {
+        // A List, not a Sequence — the fallback needs to inspect it twice and a
+        // Sequence can only be consumed once.
+        val allVisibleEntries = config.modelEntries.filter { !it.isHidden }
+        val effectiveEntries = allVisibleEntries.filter { e ->
+            e.isSelected || e.userModifiedAt == null || e.id == activeEntryId
+        }.ifEmpty { allVisibleEntries }
+        val entriesByInstance = effectiveEntries.groupBy { it.providerInstanceId }
+        val providerSections = config.instances
             .filter { it.isEnabled }
-            .map { it to (byInstance[it.id] ?: emptyList()) }
+            .map { it to (entriesByInstance[it.id] ?: emptyList()) }
             .filter { it.second.isNotEmpty() }
+        val boundUnselected = activeEntryId?.let { id ->
+            val e = config.modelEntries.find { it.id == id }
+            if (e != null && !e.isHidden && !e.isSelected) listOf(e) else emptyList()
+        }.orEmpty()
+        // [T-picker-dup-key-crash] When the bound (active) model is currently
+        // UNselected, we still want to surface it at the top. But if its
+        // provider instance ALREADY has a section (it has other entries), adding
+        // a second section for the same instance produces two LazyList items
+        // sharing the identical key "section_<instance.id>", which throws "Key
+        // was already used" and crashes the whole sheet. So merge the entry into
+        // the existing section instead of re-adding it, or (instance deleted
+        // since binding) skip it.
+        val merged = if (boundUnselected.isNotEmpty()) {
+            val instId = boundUnselected.first().providerInstanceId
+            val existing = providerSections.indexOfFirst { it.first.id == instId }
+            if (existing >= 0) {
+                providerSections.toMutableList().also { list ->
+                    val (inst, entries) = list[existing]
+                    // [T-picker-entry-dup-key] The bound-but-unselected entry
+                    // may or may not already be inside `entries` depending on
+                    // the exclusion filter above. Attach it and dedupe by id
+                    // either way, otherwise the per-row key
+                    // "entry_<instance.id>_<entry.id>" collides -> "Key was
+                    // already used" and the whole sheet crashes.
+                    list[existing] = inst to (entries + boundUnselected).distinctBy { it.id }
+                }
+            } else {
+                // The instance may have been deleted since the session was
+                // bound; skip the section rather than widening to a nullable key.
+                providerRepository.instance(instId)
+                    ?.let { listOf(it to boundUnselected) }
+                    .orEmpty()
+            }
+        } else providerSections
+        merged.distinctBy { it.first.id }
+            // [T-android-model-auto-sort] Within each provider section the
+            // model the session is currently bound to ranks FIRST, favorited
+            // models next, then the checked (in-use) ones, and a
+            // bound-but-unchecked ("已停用") one sinks to the bottom. Stable
+            // sort keeps the catalog order inside each group.
+            .map { (instance, sectionEntries) ->
+                instance to sectionEntries.sortedWith(
+                    compareByDescending<ModelEntry> { it.id == activeEntryId }
+                        .thenByDescending { favorites.contains(it.id) }
+                        .thenByDescending { it.isSelected }
+                        // [FIX-261105-picker-trap] When the fallback shows the
+                        // full catalogue, rank never-excluded models ahead of
+                        // ones a probe rejected / the user unticked.
+                        .thenByDescending { it.userModifiedAt == null },
+                )
+            }
+            // [T-android-model-favorites] The provider the session is currently
+            // using jumps to the FRONT of the section list, so switching often
+            // never needs a scroll. Stable: the rest keep their catalog order.
+            .sortedByDescending { (instance, _) -> instance.id == activeProviderInstanceId }
+    }
+    // [T-android-model-favorites] Entries the user starred, from ENABLED
+    // providers, in config order — rendered as the pinned top card.
+    // [FIX-261105-picker-trap] Same exclusion rule as the sections below: a
+    // starred model that a probe rejected (or the user unticked) must not
+    // reappear here and bypass the filter, while never-touched ones stay.
+    val favoriteEntries = remember(config, favorites, activeEntryId) {
+        val enabledIds = config.instances.filter { it.isEnabled }.map { it.id }.toSet()
+        config.modelEntries.filter {
+            favorites.contains(it.id) && !it.isHidden &&
+                (it.isSelected || it.userModifiedAt == null || it.id == activeEntryId) &&
+                it.providerInstanceId in enabledIds
+        }
     }
     fun sectionLabel(instance: com.openminis.app.data.model.ProviderInstance) =
         instance.label.ifEmpty { instance.providerType.displayName }
@@ -550,6 +665,10 @@ internal fun ModelPickerSheet(
                     index += if (searchText.isEmpty()) 2 else 1
                 }
                 if (selectedGroupId != null) return@run null
+                // [T-android-model-favorites] The pinned favorites card is ONE
+                // lazy item emitted before the provider sections — account for
+                // it so the jump lands on the right row.
+                index += if (searchText.isEmpty() && favoriteEntries.isNotEmpty()) 1 else 0
                 for ((instance, entries) in allInstancesWithEntries) {
                     val collapsed = collapsedInstanceIds.contains(instance.id)
                     val at = entries.indexOfFirst { it.id == activeEntryId }
@@ -971,6 +1090,113 @@ internal fun ModelPickerSheet(
                     }
                 }
 
+                // [T-android-model-favorites] Pinned "收藏" card — the user's
+                // starred models from every enabled provider, above ALL provider
+                // sections. Hidden while searching (search results are already
+                // relevance-ranked and the card would duplicate hits).
+                if (searchText.isEmpty() && favoriteEntries.isNotEmpty()) {
+                    item(key = "section_favorites") {
+                        Column(
+                            modifier = Modifier
+                                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    RoundedCornerShape(14.dp),
+                                ),
+                        ) {
+                            // Header: gold star + label, same rank as the
+                            // provider section headers.
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFFB300),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    stringResource(R.string.model_picker_favorites_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            )
+                            favoriteEntries.forEachIndexed { index, entry ->
+                                val isLastRow = index == favoriteEntries.size - 1
+                                val favInstance = config.instances.find { it.id == entry.providerInstanceId }
+                                val isSelected = activeEntryId == entry.id && selectedGroupId == null
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(
+                                            if (isLastRow) RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
+                                            else RoundedCornerShape(0.dp)
+                                        )
+                                        .clickable { onSelectEntry(entry.id) }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (isSelected) Color(0xFF007AFF)
+                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .background(
+                                                favInstance?.let { providerDotColor(it.providerType) }
+                                                    ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                                CircleShape,
+                                            ),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    ProviderEntryRowText(
+                                        entry = entry,
+                                        showActiveBadge = selectedGroupId != null && activeEntryId == entry.id,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    // Un-star. Already in the favorites card, so
+                                    // the star renders filled and the tap removes.
+                                    IconButton(
+                                        onClick = { toggleFavorite(entry.id) },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Star,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFFB300),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    QuickTestButton(onClick = { quickTestEntry = entry })
+                                }
+                                if (!isLastRow) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // ── Individual Models by Provider (one section card per provider) ──
                 // Each provider becomes a single grouped card containing: an
                 // embedded header row with the collapse chevron, then either
@@ -1273,6 +1499,22 @@ internal fun ModelPickerSheet(
                                                 showActiveBadge = selectedGroupId != null && activeEntryId == entry.id,
                                                 modifier = Modifier.weight(1f),
                                             )
+                                            // [T-android-model-favorites] Star
+                                            // toggle on every model row. Gold =
+                                            // favorited (shows in the pinned top
+                                            // card), outline = not.
+                                            IconButton(
+                                                onClick = { toggleFavorite(entry.id) },
+                                                modifier = Modifier.size(30.dp),
+                                            ) {
+                                                Icon(
+                                                    if (entry.id in favorites) Icons.Default.Star else Icons.Default.StarBorder,
+                                                    contentDescription = null,
+                                                    tint = if (entry.id in favorites) Color(0xFFFFB300)
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
                                             QuickTestButton(onClick = { quickTestEntry = entry })
                                         }
                                         // Inset hairline between entries.

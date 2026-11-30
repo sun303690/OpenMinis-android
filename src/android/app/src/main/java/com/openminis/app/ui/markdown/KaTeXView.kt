@@ -1,5 +1,8 @@
 package com.openminis.app.ui.markdown
 
+import androidx.compose.ui.res.stringResource
+import com.openminis.app.R
+
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.util.LruCache
@@ -174,7 +177,7 @@ fun KaTeXRenderView(
         // and the formula renders ~density× too large).
         Image(
             bitmap = cached.bitmap.asImageBitmap(),
-            contentDescription = "Math: $latex",
+            contentDescription = stringResource(R.string.cd_math, latex),
             modifier = modifier.size(cached.cssWidth.dp, cached.cssHeight.dp),
         )
         return
@@ -191,7 +194,7 @@ fun KaTeXRenderView(
     if (renderedBitmap != null) {
         Image(
             bitmap = renderedBitmap!!.asImageBitmap(),
-            contentDescription = "Math: $latex",
+            contentDescription = stringResource(R.string.cd_math, latex),
             modifier = modifier.size(renderedCssWidth.dp, renderedCssHeight.dp),
         )
     } else if (renderError != null) {

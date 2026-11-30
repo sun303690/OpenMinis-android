@@ -26,8 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,9 +68,11 @@ import com.openminis.app.ui.components.MinisButton
 import com.openminis.app.ui.components.MinisOutlinedButton
 import com.openminis.app.ui.components.MinisTextButton
 import com.openminis.app.ui.components.safeLaunchPicker
-import com.openminis.app.agent.SoulBodyLimitCheck
+import com.openminis.app.agent.PersonaStore
+import com.openminis.app.agent.SoulBodyStats
 import com.openminis.app.agent.SoulIcon
 import com.openminis.app.agent.SoulFile
+import com.openminis.app.ui.components.SettingsRowDivider
 import com.openminis.app.agent.SoulMDParser
 import com.openminis.app.agent.SoulMetadata
 import com.openminis.app.agent.SoulStore
@@ -84,10 +88,13 @@ import kotlinx.coroutines.withContext
  *     locked to ✨; the editable emoji field was removed to keep
  *     identity surface consistent across the app)
  *   - Identity fields: name, style, lang (Auto / Chinese / English)
- *   - Personality prompt (multiline) with soft-warning + hard-truncate
- *     length indicators (>2000 chars = yellow, >4000 = red)
+ *   - Personality prompt (multiline) with a plain, non-blocking length
+ *     counter (see [SoulStore.measure] — there is no cap any more)
+ *   - [T-android-multi-persona] A "Personas" section: add / rename / delete /
+ *     set-default over the whole set, with the file being edited chosen at the
+ *     top of the page
  *   - "Restore Default" with confirmation dialog
- *   - "Save" writes to SOUL.md via [SoulStore.save] and refreshes the
+ *   - "Save" writes the chosen persona via [SoulStore.save] and refreshes the
  *     in-memory metadata cache so chat bubble headers update without a
  *     restart.
  */
@@ -116,6 +123,19 @@ fun SoulSettingsScreen(onBack: () -> Unit) {
     var showIconMenu by remember { mutableStateOf(false) }
     var showEmojiSheet by remember { mutableStateOf(false) }
     var iconError by remember { mutableStateOf<String?>(null) }
+
+    // [T-android-multi-persona] Which persona the page is editing, plus the
+    // set itself. `personaId` is the persisted stable id (never a display
+    // name), so renaming the persona does not change what a chat session
+    // points at.
+    var personaId by remember { mutableStateOf(PersonaStore.DEFAULT_PERSONA_ID) }
+    var personas by remember { mutableStateOf(listOf<PersonaStore.Persona>()) }
+    var personaToRename by remember { mutableStateOf<String?>(null) }
+    var personaToDelete by remember { mutableStateOf<PersonaStore.Persona?>(null) }
+    var personaError by remember { mutableStateOf<String?>(null) }
+    // A switch asked for while the current persona has unsaved edits: named,
+    // so the confirm dialog can name what would be lost and then run it.
+    var pendingPersonaSwitch by remember { mutableStateOf<String?>(null) }
 
     // [T-android-soul-save-in-appbar] What was loaded from disk, kept so
     // "has the user changed anything" is a comparison rather than a flag.
@@ -162,17 +182,25 @@ fun SoulSettingsScreen(onBack: () -> Unit) {
     // Initial load + (defensive) ensureExists. The Application-level call
     // already seeded on first run, but loading from a freshly cleared app
     // shouldn't crash.
+    //
+    // [T-android-multi-persona] Opening the page starts on the DEFAULT persona,
+    // which is where an upgrade from the single-SOUL.md build lands: the file
+    // the user already had, unchanged, now simply the default of a set of one.
     LaunchedEffect(Unit) {
-        val parsed = withContext(Dispatchers.IO) {
+        val (startId, set, parsed) = withContext(Dispatchers.IO) {
             SoulStore.ensureExists(context)
-            SoulStore.load(context) ?: SoulMDParser.parse(SoulStore.DEFAULT_CONTENT)
+            val id = PersonaStore.defaultId(context)
+            Triple(id, PersonaStore.list(context), SoulStore.load(context, id))
         }
-        name = parsed.metadata.name
-        preservedEmoji = parsed.metadata.emoji
-        icon = parsed.metadata.icon
-        style = parsed.metadata.style
-        lang = parsed.metadata.lang
-        body = parsed.body
+        val effective = parsed ?: SoulMDParser.parse(SoulStore.DEFAULT_CONTENT)
+        personaId = startId
+        personas = set
+        name = effective.metadata.name
+        preservedEmoji = effective.metadata.emoji
+        icon = effective.metadata.icon
+        style = effective.metadata.style
+        lang = effective.metadata.lang
+        body = effective.body
         // [T-android-soul-save-in-appbar] Snapshot what disk holds, so the
         // dirty check starts from the loaded state rather than from the
         // pre-load defaults (which would read as "changed" immediately).
@@ -183,20 +211,51 @@ fun SoulSettingsScreen(onBack: () -> Unit) {
         // it loaded, and the screen would open already dirty.
         baseline = SoulFile(
             metadata = SoulMetadata(
-                name = parsed.metadata.name.ifBlank { SoulMetadata.DEFAULT.name },
-                emoji = parsed.metadata.emoji.ifBlank { SoulMetadata.DEFAULT.emoji },
-                icon = parsed.metadata.icon,
-                style = parsed.metadata.style,
-                lang = parsed.metadata.lang.ifBlank { SoulMetadata.DEFAULT.lang },
+                name = effective.metadata.name.ifBlank { SoulMetadata.DEFAULT.name },
+                emoji = effective.metadata.emoji.ifBlank { SoulMetadata.DEFAULT.emoji },
+                icon = effective.metadata.icon,
+                style = effective.metadata.style,
+                lang = effective.metadata.lang.ifBlank { SoulMetadata.DEFAULT.lang },
             ),
-            body = parsed.body,
+            body = effective.body,
         )
         loaded = true
     }
 
-    // Language-aware length check used by both the editor counter and the
-    // Save button's enabled state. See [SoulStore.isOverLimit] for the rule.
-    val bodyLimitCheck by remember(body) { derivedStateOf { SoulStore.isOverLimit(body) } }
+    // [T-android-soul-no-limit] A plain measurement for the counter under the
+    // editor. It gates NOTHING: the body has no cap, so there is nothing for
+    // Save to refuse and nothing for the prompt to drop.
+    val bodyStats by remember(body) { derivedStateOf { SoulStore.measure(body) } }
+
+    /**
+     * Point every field at persona [id]. Reads the file on IO and reseeds the
+     * dirty baseline from it, so switching never leaves the page believing the
+     * freshly-loaded content is a user edit.
+     */
+    val applyPersonaSwitch: (String) -> Unit = { id ->
+        personaId = id
+        scope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                SoulStore.load(context, id) ?: SoulMDParser.parse(SoulStore.DEFAULT_CONTENT)
+            }
+            name = parsed.metadata.name
+            preservedEmoji = parsed.metadata.emoji
+            icon = parsed.metadata.icon
+            style = parsed.metadata.style
+            lang = parsed.metadata.lang
+            body = parsed.body
+            baseline = SoulFile(
+                metadata = SoulMetadata(
+                    name = parsed.metadata.name.ifBlank { SoulMetadata.DEFAULT.name },
+                    emoji = parsed.metadata.emoji.ifBlank { SoulMetadata.DEFAULT.emoji },
+                    icon = parsed.metadata.icon,
+                    style = parsed.metadata.style,
+                    lang = parsed.metadata.lang.ifBlank { SoulMetadata.DEFAULT.lang },
+                ),
+                body = parsed.body,
+            )
+        }
+    }
 
     val currentFile = SoulFile(
         metadata = SoulMetadata(
@@ -212,9 +271,17 @@ fun SoulSettingsScreen(onBack: () -> Unit) {
     var showDiscardDialog by remember { mutableStateOf(false) }
 
     val save: () -> Unit = {
+        val id = personaId
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { SoulStore.save(context, currentFile) }
+                withContext(Dispatchers.IO) {
+                    SoulStore.save(context, id, currentFile)
+                    // [T-android-multi-persona] Renaming is a save of the name
+                    // field, so the set has to be re-read or the list would
+                    // keep showing the old name.
+                    personas = PersonaStore.list(context)
+                    if (id == PersonaStore.DEFAULT_PERSONA_ID) SoulStore.refreshCache(context, id)
+                }
                 onBack()
             } catch (t: Throwable) {
                 saveError = t.message ?: "save failed"
@@ -238,9 +305,13 @@ fun SoulSettingsScreen(onBack: () -> Unit) {
             // Save lives in the app bar, where a top-level commit action
             // belongs and where it stays reachable without scrolling the
             // (long) prompt editor to the bottom.
+            // [T-android-soul-no-limit] Enabled purely on "something changed".
+            // The previous `&& !bodyLimitCheck.isOverLimit` disabled Save for a
+            // long body, which left the user with edits they could neither
+            // commit nor understand why they couldn't.
             MinisTextButton(
                 onClick = save,
-                enabled = loaded && isDirty && !bodyLimitCheck.isOverLimit,
+                enabled = loaded && isDirty,
             ) { Text(stringResource(R.string.soul_save)) }
         },
     ) {
@@ -325,6 +396,39 @@ fun SoulSettingsScreen(onBack: () -> Unit) {
             }
         }
 
+        // [T-android-multi-persona] The set itself. Placed between the preview
+        // and the field editors: which persona is being edited decides what
+        // every section below shows, so it has to be visible before them.
+        PersonaSection(
+            personas = personas,
+            currentId = personaId,
+            onSwitch = { id ->
+                if (id == personaId) return@PersonaSection
+                if (isDirty) {
+                    // Switching personas would replace every field, which is a
+                    // silent discard. Ask first — same guard as leaving.
+                    pendingPersonaSwitch = id
+                } else {
+                    applyPersonaSwitch(id)
+                }
+            },
+            onAdd = {
+                scope.launch {
+                    val newId = withContext(Dispatchers.IO) { PersonaStore.create(context) }
+                    withContext(Dispatchers.IO) { PersonaStore.list(context) }.let { personas = it }
+                    applyPersonaSwitch(newId)
+                }
+            },
+            onRename = { personaToRename = it },
+            onDelete = { personaToDelete = it },
+            onSetDefault = { id ->
+                scope.launch {
+                    withContext(Dispatchers.IO) { PersonaStore.setDefault(context, id) }
+                    personas = withContext(Dispatchers.IO) { PersonaStore.list(context) }
+                }
+            },
+        )
+
         SettingsSection(
             header = stringResource(R.string.soul_section_identity),
         ) {
@@ -373,24 +477,12 @@ fun SoulSettingsScreen(onBack: () -> Unit) {
                     minHeight = 240.dp,
                 )
                 Spacer(Modifier.height(6.dp))
-                val isOverLimit = bodyLimitCheck.isOverLimit
-                val warnColor: Color =
-                    if (isOverLimit) Color(0xFFFF3B30)
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                val indicatorText: String = when (val c = bodyLimitCheck) {
-                    is SoulBodyLimitCheck.Ok -> {
-                        // Show the unit that matches whichever rule the
-                        // current body is being measured against — mirrors
-                        // iOS soulBodyCountText.
-                        soulBodyCountTextAndroid(body)
-                    }
-                    is SoulBodyLimitCheck.OverLimitChinese -> stringResource(
-                        R.string.soul_over_limit_chinese, c.chars, c.cap, SoulStore.ENGLISH_WORD_LIMIT,
-                    )
-                    is SoulBodyLimitCheck.OverLimitEnglish -> stringResource(
-                        R.string.soul_over_limit_english, c.words, c.cap, SoulStore.CHINESE_CHAR_LIMIT,
-                    )
-                }
+                // [T-android-soul-no-limit] One neutral colour and one short
+                // count. There is no "over limit" state to warn about, so the
+                // red branch (and the "N / max M" text it carried) is gone —
+                // leaving it would keep telling the user there is a ceiling.
+                val warnColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
+                val indicatorText: String = soulBodyCountTextAndroid(bodyStats)
                 Text(
                     text = indicatorText,
                     fontSize = 12.sp,
@@ -442,6 +534,120 @@ fun SoulSettingsScreen(onBack: () -> Unit) {
                 MinisTextButton(onClick = { showDiscardDialog = false }) {
                     Text(stringResource(R.string.soul_discard_cancel))
                 }
+            },
+        )
+    }
+
+    // [T-android-multi-persona] Switching personas while the current one has
+    // unsaved edits is a discard, so it asks — the same guard as leaving the
+    // page, for the same reason.
+    pendingPersonaSwitch?.let { target ->
+        val label = personas.firstOrNull { it.id == target }?.name ?: target
+        AlertDialog(
+            onDismissRequest = { pendingPersonaSwitch = null },
+            title = { Text(stringResource(R.string.soul_persona_switch_confirm_title)) },
+            text = { Text(stringResource(R.string.soul_persona_switch_confirm_body, label)) },
+            confirmButton = {
+                MinisTextButton(onClick = {
+                    pendingPersonaSwitch = null
+                    applyPersonaSwitch(target)
+                }) { Text(stringResource(R.string.soul_persona_switch_confirm)) }
+            },
+            dismissButton = {
+                MinisTextButton(onClick = { pendingPersonaSwitch = null }) {
+                    Text(stringResource(R.string.soul_discard_cancel))
+                }
+            },
+        )
+    }
+
+    personaToRename?.let { id ->
+        var draft by remember(id) {
+            mutableStateOf(personas.firstOrNull { it.id == id }?.name.orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { personaToRename = null },
+            title = { Text(stringResource(R.string.soul_persona_rename_title)) },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = { Text(stringResource(R.string.soul_persona_name_label)) },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                MinisButton(onClick = {
+                    val chosen = draft.trim()
+                    val target = id
+                    personaToRename = null
+                    if (chosen.isEmpty()) return@MinisButton
+                    scope.launch {
+                        withContext(Dispatchers.IO) { PersonaStore.rename(context, target, chosen) }
+                        personas = withContext(Dispatchers.IO) { PersonaStore.list(context) }
+                        if (target == personaId) name = chosen
+                    }
+                }) { Text(stringResource(R.string.soul_save)) }
+            },
+            dismissButton = {
+                MinisOutlinedButton(onClick = { personaToRename = null }) {
+                    Text(stringResource(R.string.soul_cancel))
+                }
+            },
+        )
+    }
+
+    personaToDelete?.let { p ->
+        AlertDialog(
+            onDismissRequest = { personaToDelete = null },
+            title = { Text(stringResource(R.string.soul_persona_delete_title)) },
+            text = { Text(stringResource(R.string.soul_persona_delete_body, p.name)) },
+            confirmButton = {
+                MinisButton(
+                    onClick = {
+                        val target = p.id
+                        personaToDelete = null
+                        scope.launch {
+                            val removed = withContext(Dispatchers.IO) {
+                                PersonaStore.delete(context, target)
+                            }
+                            if (!removed) {
+                                // Only ever "the last persona" — say so rather
+                                // than failing silently after a confirm tap.
+                                personaError = context.getString(
+                                    R.string.soul_persona_delete_last_body,
+                                )
+                                return@launch
+                            }
+                            val set = withContext(Dispatchers.IO) { PersonaStore.list(context) }
+                            personas = set
+                            if (target == personaId) {
+                                applyPersonaSwitch(
+                                    withContext(Dispatchers.IO) { PersonaStore.defaultId(context) },
+                                )
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) { Text(stringResource(R.string.common_delete)) }
+            },
+            dismissButton = {
+                MinisOutlinedButton(onClick = { personaToDelete = null }) {
+                    Text(stringResource(R.string.soul_cancel))
+                }
+            },
+        )
+    }
+
+    personaError?.let { err ->
+        AlertDialog(
+            onDismissRequest = { personaError = null },
+            title = { Text(stringResource(R.string.soul_persona_delete_last_title)) },
+            text = { Text(err) },
+            confirmButton = {
+                MinisButton(onClick = { personaError = null }) { Text(stringResource(R.string.soul_ok)) }
             },
         )
     }
@@ -687,35 +893,124 @@ private fun SoulEmojiPickerSheet(
     }
 }
 
-/// Render the within-budget counter — picks the CJK character unit vs "words" depending on
-/// the same CJK ratio rule that decides which cap applies. Standalone
-/// helper so it stays out of the Composable hot-path's expression budget.
+/// [T-android-soul-no-limit] Render the counter — "812 words" or "1 240 chars"
+/// depending on which unit [SoulStore.measure] picked for this body.
+///
+/// There is no second number any more: the old text was "N / max M", and the
+/// `M` was the cap. Keeping the format while removing the cap would keep
+/// asserting a ceiling that no longer exists, so the strings carry only the
+/// measured amount.
 @Composable
-private fun soulBodyCountTextAndroid(body: String): String {
-    val trimmed = body.trim()
-    if (trimmed.isEmpty()) return stringResource(R.string.soul_count_zero)
-    var cjk = 0
-    var total = 0
-    var i = 0
-    while (i < trimmed.length) {
-        val cp = trimmed.codePointAt(i)
-        total += 1
-        val isCJK =
-            cp in 0x4E00..0x9FFF ||
-                cp in 0x3400..0x4DBF ||
-                cp in 0x3040..0x309F ||
-                cp in 0x30A0..0x30FF ||
-                cp in 0xAC00..0xD7AF
-        if (isCJK) cjk += 1
-        i += Character.charCount(cp)
+private fun soulBodyCountTextAndroid(stats: SoulBodyStats): String {
+    if (stats.amount <= 0) return stringResource(R.string.soul_count_zero)
+    return when (stats.unit) {
+        SoulBodyStats.Unit.CHARS -> stringResource(R.string.soul_count_chars, stats.amount)
+        SoulBodyStats.Unit.WORDS -> stringResource(R.string.soul_count_words, stats.amount)
     }
-    val ratio = if (total > 0) cjk.toDouble() / total else 0.0
-    return if (ratio > SoulStore.CJK_RATIO_THRESHOLD) {
-        val chars = trimmed.codePointCount(0, trimmed.length)
-        stringResource(R.string.soul_count_chars, chars, SoulStore.CHINESE_CHAR_LIMIT)
-    } else {
-        val words = trimmed.split(Regex("\\s+")).count { it.isNotEmpty() }
-        stringResource(R.string.soul_count_words, words, SoulStore.ENGLISH_WORD_LIMIT)
+}
+
+/**
+ * [T-android-multi-persona] The persona set itself.
+ *
+ * One row per persona: tap to make it the one being edited, plus rename /
+ * delete / set-default. The row the page is editing is marked by the filled
+ * container rather than only by a checkmark — a checkmark alone is easy to
+ * misread as "default", which is a different thing (a persona can be edited
+ * without being the default, and be the default without being open here).
+ *
+ * Delete is offered on every row including the last one; refusing the last is
+ * the store's job ([PersonaStore.delete] returns false), which surfaces as a
+ * dialog saying why rather than as a disabled button the user has to guess
+ * about.
+ */
+@Composable
+private fun PersonaSection(
+    personas: List<PersonaStore.Persona>,
+    currentId: String,
+    onSwitch: (String) -> Unit,
+    onAdd: () -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: (PersonaStore.Persona) -> Unit,
+    onSetDefault: (String) -> Unit,
+) {
+    SettingsSection(
+        header = stringResource(R.string.soul_persona_section),
+        footer = stringResource(R.string.soul_persona_section_footer),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            personas.forEachIndexed { index, persona ->
+                val isCurrent = persona.id == currentId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // Selecting a persona is the row's whole point; the
+                        // trailing buttons are separate targets inside it.
+                        .clickable { onSwitch(persona.id) }
+                        .then(
+                            if (isCurrent) {
+                                Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SoulIconGlyph(icon = persona.icon, sizeDp = 28.dp, emojiSp = 20.sp)
+                    Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text(
+                            text = persona.name,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (persona.isDefault) {
+                            Text(
+                                text = stringResource(R.string.soul_persona_default_badge),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    if (!persona.isDefault) {
+                        MinisTextButton(onClick = { onSetDefault(persona.id) }) {
+                            Text(stringResource(R.string.soul_persona_make_default))
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = stringResource(R.string.soul_persona_rename_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clickable { onRename(persona.id) }
+                            .padding(6.dp),
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = stringResource(R.string.common_delete),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clickable { onDelete(persona) }
+                            .padding(6.dp),
+                    )
+                }
+                if (index < personas.lastIndex) SettingsRowDivider()
+            }
+            if (personas.isNotEmpty()) SettingsRowDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                MinisOutlinedButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.soul_persona_add))
+                }
+            }
+        }
     }
 }
 
@@ -736,7 +1031,6 @@ private fun LangPicker(lang: String, onLangChange: (String) -> Unit) {
         "en" to stringResource(R.string.soul_lang_en),
     )
     val current = options.firstOrNull { it.first == lang } ?: options.first()
-    var expanded by remember { mutableStateOf(false) }
     // Render the picker as a simple labeled row of buttons. Three options
     // (auto / Chinese / English) fit comfortably without a dropdown — avoids
     // depending on material3 ExposedDropdownMenu, which has a fragile
@@ -771,5 +1065,4 @@ private fun LangPicker(lang: String, onLangChange: (String) -> Unit) {
             }
         }
     }
-    expanded // suppress unused-var warning
 }

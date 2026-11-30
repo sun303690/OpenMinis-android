@@ -401,6 +401,8 @@ struct AIChatView: View {
     @State var showSessionSkills = false
     @State var showSessionMCPs = false
     @State var showSessionMemory = false
+    /// [T-soul-multi-persona] Persona picker for the current chat.
+    @State var showSessionPersona = false
     @State var showEnhancedCacheAlert = false
     @State var showTokenUsage = false
     // [T-ios-json-open-provider-import-prompt] A shared/opened JSON file that
@@ -1145,6 +1147,19 @@ struct AIChatView: View {
         }
         .sheet(isPresented: $showSessionMemory) {
             SessionMemoryView(vm: cached.vm)
+        }
+        .sheet(isPresented: $showSessionPersona) {
+            NavigationStack {
+                // `vm` is the chat's own view model: the picker writes through
+                // it so the binding lands in `soulId` (used by the next prompt)
+                // AND in ChatStore (used after a reload), without a second
+                // lookup that could race a session switch.
+                SessionPersonaPicker(sessionId: vm.sessionId, currentSoulId: vm.soulId) { newId in
+                    await vm.ensureSessionReturningId()
+                    await vm.setSessionSoulId(newId)
+                }
+            }
+            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showMoveToSheet) {
             // [T-ios-moveto-seed] Seed the picker with the last list the

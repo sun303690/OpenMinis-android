@@ -557,7 +557,7 @@ fun NetworkSettingsScreen(
                 }
             },
             confirmButton = {
-                MinisTextButton(onClick = { showDevices = false }) { Text("OK") }
+                MinisTextButton(onClick = { showDevices = false }) { Text(stringResource(R.string.common_ok)) }
             },
         )
     }

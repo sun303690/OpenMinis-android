@@ -1,5 +1,8 @@
 package com.openminis.app.ui.markdown
 
+import androidx.compose.ui.res.stringResource
+import com.openminis.app.R
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -896,7 +899,7 @@ private fun MinisVideoBlock(block: MarkdownParser.Block.Video) {
             }
             Icon(
                 imageVector = Icons.Filled.PlayCircleFilled,
-                contentDescription = "Play video",
+                contentDescription = stringResource(R.string.cd_play_video),
                 tint = Color.White.copy(alpha = 0.9f),
                 modifier = Modifier.width(56.dp).height(56.dp),
             )

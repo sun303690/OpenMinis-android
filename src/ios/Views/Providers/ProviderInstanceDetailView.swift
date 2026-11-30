@@ -35,6 +35,7 @@ struct ProviderInstanceDetailView: View {
     @State private var manualTokenInputText = ""
     @State private var editingModelEntry: ModelEntry?
     @State private var pendingDeleteModelEntry: ModelEntry?
+    @State private var showSelfCheck = false
     @State private var showKeyRevealed = false
 
     private var instance: ProviderInstance? {
@@ -85,6 +86,10 @@ struct ProviderInstanceDetailView: View {
         }
         .sheet(item: $editingModelEntry) { entry in
             ModelEntryDetailSheet(entry: entry)
+        }
+        .sheet(isPresented: $showSelfCheck) {
+            let selected = store.entries(for: instanceId).filter { $0.isSelected && !$0.isHidden }
+            ModelSelfCheckSheet(entries: selected)
         }
         .sheet(isPresented: $showCopilotLogin) {
             if let instance = instance {
@@ -910,30 +915,81 @@ struct ProviderInstanceDetailView: View {
     @ViewBuilder
     private func modelListSection(_ instance: ProviderInstance) -> some View {
         let entries = store.entries(for: instance.id)
+        let usable = entries.filter { $0.isSelected && !$0.isHidden }
 
-        if entries.isEmpty {
-            VStack(spacing: 8) {
-                Text("No models")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button {
-                    showAddCustomModel = true
-                } label: {
-                    Label("Add Custom Model", systemImage: "plus.circle")
-                        .font(.subheadline)
+        VStack(alignment: .leading, spacing: 6) {
+            if !entries.isEmpty {
+                HStack(spacing: 14) {
+                    Button { selectAllModels(instance, value: true) } label: {
+                        Label(AppLocalized("Select all"), systemImage: "checkmark.circle")
+                    }
+                    Button { selectAllModels(instance, value: false) } label: {
+                        Label(AppLocalized("Select none"), systemImage: "circle")
+                    }
+                    Spacer()
+                    Button {
+                        Self.endEditing()
+                        showSelfCheck = true
+                    } label: {
+                        Label(AppLocalized("Self-check selected"), systemImage: "stethoscope")
+                    }
+                    .disabled(usable.isEmpty)
                 }
+                .font(.caption)
+                .foregroundStyle(.tint)
+                Text(String(format: AppLocalized("%1$d / %2$d enabled for use"), usable.count, entries.count))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-        }
 
-        ForEach(entries) { entry in
-            modelEntryRow(entry, isHidden: entry.isHidden)
+            if entries.isEmpty {
+                VStack(spacing: 8) {
+                    Text(AppLocalized("No models"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        showAddCustomModel = true
+                    } label: {
+                        Label(AppLocalized("Add Custom Model"), systemImage: "plus.circle")
+                            .font(.subheadline)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
+
+            ForEach(entries) { entry in
+                modelEntryRow(entry, isHidden: entry.isHidden)
+            }
+        }
+    }
+
+    /// [T-ios-model-selection] Bulk enable/disable every listed model for use.
+    /// Mirrors the Android "select all / select none" behavior: only models the
+    /// user checks here become routable in chats.
+    private func selectAllModels(_ instance: ProviderInstance, value: Bool) {
+        for entry in store.entries(for: instance.id) {
+            guard entry.isSelected != value else { continue }
+            var updated = entry
+            updated.isSelected = value
+            store.updateEntry(updated)
         }
     }
 
     private func modelEntryRow(_ entry: ModelEntry, isHidden: Bool) -> some View {
         HStack(spacing: 8) {
+            Button {
+                var updated = entry
+                updated.isSelected = !entry.isSelected
+                store.updateEntry(updated)
+            } label: {
+                Image(systemName: entry.isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.callout)
+                    .foregroundStyle(entry.isSelected ? .tint : .secondary)
+            }
+            .buttonStyle(.plain)
+            .frame(minWidth: 22, minHeight: 22)
+            .accessibilityLabel(AppLocalized(entry.isSelected ? "Stop using this model" : "Use this model"))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(entry.model.displayName)
@@ -2045,6 +2101,183 @@ struct ModelRefreshSummary {
             text = String(format: AppLocalized("The provider's list was unavailable (%@). Used the built-in model list instead: %lld models."),
                           why, outcome.diff.total)
             isProblem = true
+        }
+    }
+}
+
+// MARK: - Model self-check (selected models)
+/// [T-ios-model-self-check] Lets the user confirm, on demand, that the models
+/// they actually enabled (isSelected) work with the current credential — without
+/// spamming a probe for every model on every refresh. Reuses
+/// `ModelQuickTestSheet.performTestStatic`, which issues a *real* provider call
+/// (text/image/speech/transcription chosen by modality), not just a GET /models.
+struct ModelSelfCheckSheet: View {
+    let entries: [ModelEntry]
+    @Environment(\.dismiss) private var dismiss
+
+    private struct Row: Identifiable {
+        let id: String
+        let entry: ModelEntry
+        let kind: ModelQuickTestSheet.Kind
+        var state: TestRun.State = .running
+        var elapsed: Double = 0
+    }
+
+    @State private var rows: [Row] = []
+    @State private var started = false
+
+    private func applicableKind(for entry: ModelEntry) -> ModelQuickTestSheet.Kind {
+        let m = entry.model.modalityOverride ?? entry.model.capabilities.supportedModalities
+        if m.contains(.textOutput) { return .text }
+        if m.contains(.imageOutput) { return .imageGen }
+        if m.contains(.audioOutput) { return .speechOut }
+        if m.contains(.audioInput) { return .transcription }
+        return .text
+    }
+
+    private func buildRows() -> [Row] {
+        entries.map { e in
+            Row(id: e.compositeKey, entry: e, kind: applicableKind(for: e))
+        }
+    }
+
+    // MARK: body
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if rows.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
+                        Text(AppLocalized("No selected models"))
+                            .font(.headline)
+                        Text(AppLocalized("Select the models you want to use before running a self-check."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 280)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(rows) { row in
+                            selfCheckRow(row)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(AppLocalized("Model self-check"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(AppLocalized("Done")) { dismiss() }
+                }
+                if !rows.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            runAll()
+                        } label: {
+                            Label(AppLocalized("Re-check"), systemImage: "arrow.clockwise")
+                        }
+                        .disabled(rows.contains { $0.state == .running })
+                    }
+                }
+            }
+            .onAppear {
+                guard !started else { return }
+                started = true
+                rows = buildRows()
+                runAll()
+            }
+        }
+    }
+
+    private func selfCheckRow(_ row: Row) -> some View {
+        let state = rows.first(where: { $0.id == row.id })?.state ?? .running
+        return HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.entry.model.displayName)
+                    .font(.subheadline)
+                Text(row.entry.model.id)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer()
+            stateLabel(state)
+        }
+        .swipeActions(edge: .trailing) {
+            Button(AppLocalized("Re-check")) { recheck(row) }
+                .tint(.tint)
+        }
+        .contextMenu {
+            Button {
+                recheck(row)
+            } label: {
+                Label(AppLocalized("Re-check"), systemImage: "arrow.clockwise")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func stateLabel(_ state: TestRun.State) -> some View {
+        switch state {
+        case .running:
+            ProgressView()
+                .controlSize(.small)
+        case .text, .image, .audio, .transcript:
+            Label(AppLocalized("Available"), systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .failure(let msg):
+            VStack(alignment: .trailing, spacing: 2) {
+                Label(AppLocalized("Unavailable"), systemImage: "xmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                Text(msg)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .frame(maxWidth: 220, alignment: .trailing)
+            }
+        }
+    }
+
+    // MARK: probing
+
+    private func runAll() {
+        let work = buildRows()
+        rows = work
+        for row in work {
+            Task { @MainActor in
+                await probe(row)
+            }
+        }
+    }
+
+    private func recheck(_ row: Row) {
+        if let idx = rows.firstIndex(where: { $0.id == row.id }) {
+            rows[idx].state = .running
+        }
+        Task { @MainActor in
+            await probe(row)
+        }
+    }
+
+    private func probe(_ row: Row) async {
+        let start = Date()
+        do {
+            let result = try await ModelQuickTestSheet.performTestStatic(row.kind, entry: row.entry)
+            if let idx = rows.firstIndex(where: { $0.id == row.id }) {
+                rows[idx].state = result
+                rows[idx].elapsed = Date().timeIntervalSince(start)
+            }
+        } catch {
+            if let idx = rows.firstIndex(where: { $0.id == row.id }) {
+                rows[idx].state = .failure(error.localizedDescription)
+                rows[idx].elapsed = Date().timeIntervalSince(start)
+            }
         }
     }
 }

@@ -989,6 +989,21 @@ class ProviderRepository(private val context: Context) {
         }
 
     /**
+     * [T-android-model-selection] The set of models a user can actually pick /
+     * be auto-bound to: enabled provider + not hidden + explicitly opted in.
+     * Mirrors the "勾选后才用" contract. `allVisibleEntries` still returns
+     * everything the provider lists; this is the filter callers that *route* a
+     * model must use.
+     */
+    fun allSelectedEntries(): List<ModelEntry> =
+        _config.value.let { config ->
+            val enabledIds = config.instances.filter { it.isEnabled }.map { it.id }.toSet()
+            config.modelEntries
+                .filter { it.providerInstanceId in enabledIds && !it.isHidden && it.isSelected }
+                .sortedByReleaseRank()
+        }
+
+    /**
      * [T-model-release-ranking] Newest / most capable model first, so a picker
      * never opens on a stale (or, as in OpenMinis#83, an uncallable) model.
      *
@@ -1023,7 +1038,7 @@ class ProviderRepository(private val context: Context) {
      */
     fun lastUsedVisibleEntry(): ModelEntry? {
         val id = lastUsedEntryId ?: return null
-        return allVisibleEntries().firstOrNull { it.id == id }
+        return allSelectedEntries().firstOrNull { it.id == id }
     }
 
     /**
@@ -1046,7 +1061,7 @@ class ProviderRepository(private val context: Context) {
             .sortedByDescending { it.createdAt }
         for (instance in enabledProviders) {
             val textEntry = config.modelEntries
-                .filter { it.providerInstanceId == instance.id && !it.isHidden && it.model.isTextOutput }
+                .filter { it.providerInstanceId == instance.id && !it.isHidden && it.isSelected && it.model.isTextOutput }
                 .lastOrNull()
             if (textEntry != null) return textEntry
         }
@@ -1284,6 +1299,11 @@ class ProviderRepository(private val context: Context) {
                 overrides = prior?.overrides ?: ModelOverrides(),
                 isCustom = false,
                 isHidden = prior?.isHidden ?: false,
+                // [T-android-model-selection] Carry the user's checkbox forward
+                // so a refresh never silently un-opts a model. A brand-new model
+                // discovered by this refresh starts UN-selected; the user opts in
+                // explicitly. Mirrors iOS ProviderConfigStore.replaceEntries.
+                isSelected = prior?.isSelected ?: false,
                 uuid = prior?.id ?: java.util.UUID.randomUUID().toString(),
                 userModifiedAt = prior?.userModifiedAt,
                 // [T-android-model-absence-grace] Listed again ⇒ clear any
@@ -1485,6 +1505,113 @@ class ProviderRepository(private val context: Context) {
             config.modelEntries[idx] = entry.copy(userModifiedAt = System.currentTimeMillis())
             saveConfig(config)
         }
+    }
+
+    /**
+     * [FIX-261105-batch-select-all] Toggle `isSelected` for ALL entries of one
+     * provider in a SINGLE read-modify-write transaction.
+     *
+     * ProviderDetailScreen's "Select all / Select none" buttons used to call
+     * [updateEntry] once per entry. Each call is a FULL persistence cycle:
+     * workingCopy() deep-copies the whole config, saveConfig() serializes every
+     * model to JSON, runs a Room replaceAll transaction, commits the whole JSON
+     * to SharedPreferences synchronously, and emits a new StateFlow value that
+     * recomposes the whole screen. With N models that is O(N²) work plus N
+     * full-disk writes executed synchronously on the MAIN thread (saveConfig
+     * uses runBlocking). On a provider carrying several hundred models (e.g.
+     * OpenRouter) this blocked the main thread for tens of seconds and either
+     * ANR'd or OOM'd the process — users saw it as an immediate crash the
+     * moment they tapped "Select all". It only reproduces with a large list;
+     * a handful of models finishes fast enough to look fine.
+     *
+     * Do the change once: one workingCopy, one saveConfig, one emission.
+     * Editing by index also avoids the id-canonicalization trap: saveConfig
+     * rewrites entry ids into "{instanceId}/{modelId}" form, so a loop over a
+     * pre-emission snapshot whose ids are still legacy would silently miss on
+     * every updateEntry after the first.
+     */
+    fun setAllEntriesSelected(instanceId: String, selected: Boolean): Unit = synchronized(configLock) {
+        ensureConfigLoaded()
+        val config = workingCopy()
+        val now = System.currentTimeMillis()
+        var changed = 0
+        for (i in config.modelEntries.indices) {
+            val e = config.modelEntries[i]
+            if (e.providerInstanceId == instanceId && e.isSelected != selected) {
+                config.modelEntries[i] = e.copy(isSelected = selected, userModifiedAt = now)
+                changed++
+            }
+        }
+        if (changed > 0) {
+            saveConfig(config)
+            android.util.Log.i(
+                "ProviderRepo",
+                "[ProviderStore] batch select ($selected): $changed entries updated for $instanceId",
+            )
+        }
+    }
+
+    /**
+     * [FIX-261105-batch-probe-apply] Apply a batch of selection results
+     * (entry.id -> desired isSelected) in ONE persistence cycle.
+     *
+     * The bulk self-check sheet and the background auto-checker used to call
+     * [updateEntry] once per probed model. Each call is a full config
+     * serialize + Room replaceAll + SharedPreferences commit + StateFlow
+     * emission, so N models meant O(N²) work and N full-disk writes on the
+     * calling thread (saveConfig uses runBlocking). On providers with hundreds
+     * of models that stalled the UI or OOM'd. One workingCopy + one saveConfig
+     * here reduces it to O(N) with a single emission.
+     *
+     * Ids come from a single `entriesFor()` snapshot and are already in the
+     * canonical "{instanceId}/{modelId}" form saveConfig emits, so matching by
+     * id is stable.
+     *
+     * [FIX-261105-picker-excluded] A `false` target is stamped with
+     * userModifiedAt even when isSelected was ALREADY false (freshly discovered
+     * models default to unselected). The picker uses that stamp to tell "a
+     * probe judged this unusable / the user unticked it" apart from "never
+     * checked, simply not ticked yet" — only the former is hidden from the
+     * switch list, so a user whose current model went bad can still reach every
+     * other model. See ChatModelPickerSheet baseSections.
+     */
+    fun applySelectionResults(selectionById: Map<String, Boolean>): Unit = synchronized(configLock) {
+        if (selectionById.isEmpty()) return
+        ensureConfigLoaded()
+        val config = workingCopy()
+        val now = System.currentTimeMillis()
+        var changed = 0
+        for (i in config.modelEntries.indices) {
+            val e = config.modelEntries[i]
+            val target = selectionById[e.id] ?: continue
+            if (e.isSelected != target) {
+                config.modelEntries[i] = e.copy(isSelected = target, userModifiedAt = now)
+                changed++
+            } else if (!target && e.userModifiedAt == null) {
+                // Probe explicitly rejected a model that was already unchecked.
+                // Mark it as actively excluded without changing the checkbox.
+                config.modelEntries[i] = e.copy(userModifiedAt = now)
+                changed++
+            }
+        }
+        if (changed > 0) {
+            saveConfig(config)
+            android.util.Log.i(
+                "ProviderRepo",
+                "[ProviderStore] batch apply selection: $changed/${selectionById.size} changed",
+            )
+        }
+    }
+
+    /**
+     * Same as [applySelectionResults] but owned by the repository scope, so a
+     * caller that is about to be disposed (e.g. the self-check sheet closing
+     * mid-run) can still flush whatever it already collected.
+     */
+    fun applySelectionResultsAsync(
+        selectionById: Map<String, Boolean>,
+    ): kotlinx.coroutines.Job = repositoryScope.launch {
+        applySelectionResults(selectionById)
     }
 
     fun removeEntry(entryId: String): Unit = synchronized(configLock) {
@@ -2502,8 +2629,12 @@ class ProviderRepository(private val context: Context) {
      * may be popped right after (save / sign-in flows): a refresh launched on
      * that screen's own scope is cancelled with it.
      */
-    fun triggerAsyncModelReconcile(instanceId: String, forceRefresh: Boolean = false): kotlinx.coroutines.Job =
-        modelReconciler.trigger(instanceId, forceRefresh)
+    fun triggerAsyncModelReconcile(
+        instanceId: String,
+        forceRefresh: Boolean = false,
+        afterRefresh: (suspend (ProviderInstance) -> Unit)? = null,
+    ): kotlinx.coroutines.Job =
+        modelReconciler.trigger(instanceId, forceRefresh, afterRefresh)
 
     /**
      * @param forceRefresh set by a user-initiated Refresh tap. Today only the
@@ -3134,6 +3265,15 @@ class ProviderRepository(private val context: Context) {
     // API Key management
     fun saveApiKey(instanceId: String, key: String) {
         encryptedPrefs.edit().putString("apikey_$instanceId", key).apply()
+        // [T-android-key-pool] A single-key save initializes/collapses the pool
+        // to that one key (mirrors legacy behavior; the pool UI is the way to
+        // add more). Only API-key instances own a pool — OAuth tokens are kept
+        // out of the pool so the rotation logic never touches them.
+        if (instance(instanceId)?.credentialType == ProviderCredential.apiKey) {
+            val arr = org.json.JSONArray().apply { put(key) }
+            encryptedPrefs.edit().putString("apikey_pool_$instanceId", arr.toString()).apply()
+            encryptedPrefs.edit().remove("apikey_pool_cursor_$instanceId").apply()
+        }
         // [T-provider-quota] A new key is a new quota subject.
         com.openminis.app.quota.QuotaStore.credentialsChanged()
         ProviderCredentialEdits.changed(instanceId)
@@ -3152,8 +3292,27 @@ class ProviderRepository(private val context: Context) {
      * call sites keep their skip semantics for everything else (notably OAuth
      * instances without a token, which must stay unauthenticated).
      */
-    fun usableApiKey(instance: ProviderInstance): String? =
-        loadApiKey(instance.id) ?: if (instance.allowsEmptyAPIKey) "" else null
+    fun usableApiKey(
+        instance: ProviderInstance,
+        excludeKeys: Set<String> = emptySet(),
+    ): String? {
+        // [T-android-key-pool] API-key instances draw from the key pool when it
+        // holds more than one key, so a single key's quota exhaustion no longer
+        // blocks the user: the pool rotates (sequential/random) across requests
+        // and skips keys currently in a cooldown. OAuth instances keep using
+        // their token provider and never enter the pool.
+        //
+        // [FIX-261106-key-pool-all] excludeKeys is the set of keys already
+        // tried by ONE request. When it is non-empty and the pool has no other
+        // eligible key, return null instead of silently falling back to the
+        // primary key (which would replay a key that just failed).
+        if (instance.credentialType == ProviderCredential.apiKey) {
+            val pooled = resolvePoolKey(instance.id, excludeKeys)
+            if (pooled != null) return pooled
+            if (excludeKeys.isNotEmpty()) return null
+        }
+        return loadApiKey(instance.id) ?: if (instance.allowsEmptyAPIKey) "" else null
+    }
 
     /**
      * [T-android-provider-entry-rules] The credential to build a provider with,
@@ -3188,9 +3347,220 @@ class ProviderRepository(private val context: Context) {
 
     fun deleteApiKey(instanceId: String) {
         encryptedPrefs.edit().remove("apikey_$instanceId").apply()
+        // [T-android-key-pool] Drop the whole pool state on a full credential wipe.
+        encryptedPrefs.edit().remove("apikey_pool_$instanceId").apply()
+        encryptedPrefs.edit().remove("apikey_pool_mode_$instanceId").apply()
+        encryptedPrefs.edit().remove("apikey_pool_cursor_$instanceId").apply()
+        encryptedPrefs.edit().remove("apikey_pool_cooldown_$instanceId").apply()
         com.openminis.app.quota.QuotaStore.credentialsChanged()
         ProviderCredentialEdits.changed(instanceId)
     }
+
+    // -- [T-android-key-pool] API Key Pool ---------------------------------
+    //
+    // A provider instance may hold several API keys. Outgoing requests draw from
+    // this pool instead of the single stored key, so one key's quota/rate-limit
+    // no longer stalls the user — the pool rotates and the next request simply
+    // uses a different key. The first pooled key is mirrored into apikey_<id>
+    // (the legacy single-key slot) so quota accounting, speech and export, which
+    // all read that slot, stay correct without changes.
+
+    /** All keys for [instanceId]. Falls back to the single stored key when no
+     *  pool has been written yet, so the feature is transparent to older data. */
+    fun getKeyPool(instanceId: String): List<String> {
+        val raw = encryptedPrefs.getString("apikey_pool_$instanceId", null)
+        if (!raw.isNullOrEmpty()) {
+            runCatching {
+                val arr = org.json.JSONArray(raw)
+                val list = (0 until arr.length())
+                    .mapNotNull { arr.optString(it).takeIf { s -> s.isNotEmpty() } }
+                if (list.isNotEmpty()) return list
+            }
+        }
+        return loadApiKey(instanceId)?.let { listOf(it) } ?: emptyList()
+    }
+
+    /** Persist the full pool. The first element becomes the mirrored primary key.
+     *  An empty pool wipes the credential entirely (primary slot included). */
+    fun saveKeyPool(instanceId: String, keys: List<String>) {
+        val cleaned = keys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        synchronized(keyPoolLock) {
+            if (cleaned.isEmpty()) {
+                // [T-android-key-pool] Removing the last key must clear the
+                // mirrored primary too, otherwise a dangling apikey_<id> would
+                // keep the instance "credentialed" with no visible key.
+                encryptedPrefs.edit().remove("apikey_pool_$instanceId").apply()
+                encryptedPrefs.edit().remove("apikey_$instanceId").apply()
+            } else {
+                val arr = org.json.JSONArray()
+                cleaned.forEach { arr.put(it) }
+                encryptedPrefs.edit().putString("apikey_pool_$instanceId", arr.toString()).apply()
+                // Mirror the primary for legacy single-key consumers.
+                encryptedPrefs.edit().putString("apikey_$instanceId", cleaned.first()).apply()
+            }
+            // Any pool change resets the round-robin cursor.
+            encryptedPrefs.edit().remove("apikey_pool_cursor_$instanceId").apply()
+        }
+        com.openminis.app.quota.QuotaStore.credentialsChanged()
+        ProviderCredentialEdits.changed(instanceId)
+    }
+
+    /** "random" or "sequential" (default). Sequential = round-robin. */
+    fun getKeyPoolMode(instanceId: String): String =
+        encryptedPrefs.getString("apikey_pool_mode_$instanceId", MODE_SEQUENTIAL).orEmpty()
+            .ifEmpty { MODE_SEQUENTIAL }
+
+    fun setKeyPoolMode(instanceId: String, mode: String) {
+        encryptedPrefs.edit().putString(
+            "apikey_pool_mode_$instanceId",
+            if (mode == MODE_RANDOM) MODE_RANDOM else MODE_SEQUENTIAL,
+        ).apply()
+    }
+
+    /**
+     * Pick the key for the NEXT outgoing request.
+     * - 0/1 key → that key (or null when the instance has no credential).
+     * - "random" → uniformly random available key, avoiding an immediate
+     *   repeat of the previous request's key when an alternative exists.
+     * - "sequential" → true round-robin via a persisted cursor, skipping keys
+     *   still in their cooldown window (see [markKeyExhausted]). Falls back to
+     *   any key only when every pooled key is currently cooled down.
+     *
+     * [FIX-261106-key-pool] Rewritten. The old sequential branch used
+     * `return@repeat` (which only skips ONE lambda iteration, NOT the loop)
+     * and then unconditionally overwrote `chosen` with `pool[cursor % size]`
+     * after the loop — so round-robin and cooldown skipping NEVER took effect
+     * and it always returned a fixed slot. Random had no memory and could pick
+     * the same key twice in a row. Both now persist the resolved key in
+     * `apikey_pool_last_$instanceId` so [noteLastKeyFailed] can cool down
+     * exactly the key this request used, without threading it through every
+     * ProviderFactory.create() call site.
+     */
+    fun resolvePoolKey(
+        instanceId: String,
+        excludeKeys: Set<String> = emptySet(),
+    ): String? {
+        val pool = getKeyPool(instanceId)
+        if (pool.isEmpty()) return null
+        if (pool.size == 1) {
+            val only = pool[0]
+            if (only in excludeKeys) return null
+            rememberLastKey(instanceId, only)
+            return only
+        }
+        val mode = getKeyPoolMode(instanceId)
+        val cooldown = loadKeyCooldowns(instanceId)
+        val now = System.currentTimeMillis()
+        // [FIX-261106-key-pool-all] Never replay a key this request already
+        // tried, even when every remaining key is cooled down.
+        val eligible = pool.filter { it !in excludeKeys }
+        if (eligible.isEmpty()) return null
+        val available = eligible.filter { cooldown[it]?.let { exp -> exp > now } != true }
+        val chosen: String = synchronized(keyPoolLock) {
+            if (mode == MODE_RANDOM) {
+                val base = if (available.isEmpty()) eligible else available
+                val last = encryptedPrefs.getString("apikey_pool_last_$instanceId", null)
+                // Prefer not to repeat the key used by the previous request.
+                val candidates = if (base.size > 1) {
+                    base.filter { it != last }.ifEmpty { base }
+                } else base
+                candidates.random()
+            } else {
+                var cursor = encryptedPrefs.getInt("apikey_pool_cursor_$instanceId", 0)
+                var picked: String = eligible[0]
+                var found = false
+                for (step in 0 until pool.size) {
+                    val candidate = pool[(cursor + step) % pool.size]
+                    if (candidate !in excludeKeys &&
+                        cooldown[candidate]?.let { exp -> exp > now } != true
+                    ) {
+                        picked = candidate
+                        cursor += step + 1
+                        found = true
+                        break
+                    }
+                }
+                if (!found) {
+                    // Every non-excluded key is cooled down — try one of them
+                    // anyway rather than giving up on a pool that may recover.
+                    picked = eligible[cursor % eligible.size]
+                    cursor += 1
+                }
+                encryptedPrefs.edit().putInt("apikey_pool_cursor_$instanceId", cursor).apply()
+                picked
+            }
+        }
+        rememberLastKey(instanceId, chosen)
+        return chosen
+    }
+
+    private fun rememberLastKey(instanceId: String, key: String) {
+        encryptedPrefs.edit().putString("apikey_pool_last_$instanceId", key).apply()
+    }
+
+    /** The key the most recent request resolved (before it possibly failed). */
+    fun lastPoolKey(instanceId: String): String? =
+        encryptedPrefs.getString("apikey_pool_last_$instanceId", null)
+
+    /**
+     * [FIX-261106-key-pool] Cool down the key the CURRENT request used after a
+     * key-level failure (401/403/429/quota). [permanent] (revoked/invalid key)
+     * uses a long cooldown; rate limits use the short default.
+     *
+     * Returns true when the pool still has another usable key, so the caller
+     * can retry the SAME request with a different key instead of falling back
+     * to a different provider instance. This is what wires the previously
+     * dead `markKeyExhausted()` into the real failure path.
+     */
+    fun noteLastKeyFailed(instanceId: String, permanent: Boolean): Boolean {
+        val key = encryptedPrefs.getString("apikey_pool_last_$instanceId", null) ?: return false
+        markKeyExhausted(
+            instanceId, key,
+            if (permanent) KEY_POOL_INVALID_COOLDOWN_MS else KEY_POOL_DEFAULT_COOLDOWN_MS,
+        )
+        return hasAlternativeKey(instanceId, key)
+    }
+
+    /** Another key in the pool that is neither [excludeKey] nor cooled down. */
+    fun hasAlternativeKey(instanceId: String, excludeKey: String): Boolean {
+        val pool = getKeyPool(instanceId)
+        if (pool.size < 2) return false
+        val cooldown = loadKeyCooldowns(instanceId)
+        val now = System.currentTimeMillis()
+        return pool.any {
+            it != excludeKey && cooldown[it]?.let { exp -> exp > now } != true
+        }
+    }
+
+    /** Mark [key] as rate-limited for [cooldownMs], so [resolvePoolKey] skips it
+     *  for a while (e.g. after a 429 / quota error on that key). */
+    fun markKeyExhausted(instanceId: String, key: String, cooldownMs: Long = KEY_POOL_DEFAULT_COOLDOWN_MS) {
+        synchronized(keyPoolLock) {
+            val map = loadKeyCooldowns(instanceId).toMutableMap()
+            map[key] = System.currentTimeMillis() + cooldownMs
+            val o = org.json.JSONObject()
+            map.forEach { (k, v) -> o.put(k, v) }
+            encryptedPrefs.edit().putString("apikey_pool_cooldown_$instanceId", o.toString()).apply()
+        }
+    }
+
+    private fun loadKeyCooldowns(instanceId: String): Map<String, Long> {
+        val raw = encryptedPrefs.getString("apikey_pool_cooldown_$instanceId", null) ?: return emptyMap()
+        return runCatching {
+            val o = org.json.JSONObject(raw)
+            val map = mutableMapOf<String, Long>()
+            o.keys().forEach { k -> map[k] = o.optLong(k, 0L) }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private val keyPoolLock = Any()
+
+    // [T-android-key-pool] Pool rotation modes + cooldown window.
+    private val MODE_SEQUENTIAL = "sequential"
+    private val MODE_RANDOM = "random"
+    private val KEY_POOL_DEFAULT_COOLDOWN_MS = 5 * 60_000L // 5 min (429 / quota)
+    private val KEY_POOL_INVALID_COOLDOWN_MS = 30 * 60_000L // 30 min (401/403 invalid key)
 
     // -- Import / Export --
 

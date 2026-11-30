@@ -618,7 +618,7 @@ internal fun FallbackInfoBlock(block: AssistantBlock, onRevert: (() -> Unit)? = 
                 if (hasDetail) {
                     Icon(
                         imageVector = Icons.Default.Info,
-                        contentDescription = "Show full summary",
+                        contentDescription = stringResource(R.string.cd_show_full_summary),
                         tint = fg,
                         modifier = Modifier
                             .size(14.dp)

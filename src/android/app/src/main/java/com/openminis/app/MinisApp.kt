@@ -49,7 +49,6 @@ import com.openminis.app.sandbox.offload.SessionsOffloadHandler
 import com.openminis.app.sandbox.offload.ShizukuOffloadHandler
 import com.openminis.app.sandbox.offload.NotificationOffloadHandler
 import com.openminis.app.sandbox.offload.OpenOffloadHandler
-import com.openminis.app.sandbox.offload.RootOffloadHandler
 import com.openminis.app.sandbox.offload.PhotosOffloadHandler
 import com.openminis.app.sandbox.offload.PlayerOffloadHandler
 import com.openminis.app.sandbox.offload.SpeakOffloadHandler
@@ -231,9 +230,6 @@ class MinisApp : Application(), ImageLoaderFactory {
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
-        // L1 hardening: verify APK signature against the build-time whitelist
-        // before any app singleton runs; kills the process on mismatch.
-        com.openminis.app.security.SignatureGuard.verify(base)
         // T283: install ACRA before any app-level singleton runs so a crash
         // anywhere from onCreate forward is captured. CrashFileSender
         // (registered via META-INF/services/org.acra.sender.ReportSenderFactory)
@@ -804,14 +800,6 @@ class MinisApp : Application(), ImageLoaderFactory {
         // up the binder lifecycle listeners + StateFlow.
         NativeOffloadServer.register("android-shizuku-cli", ShizukuOffloadHandler(this))
         com.openminis.app.offload.ShizukuManager.init(this)
-
-        // [T-android-root-channel] android-root-cli — real uid 0 via su.
-        // Registered unconditionally: on an unrooted device the handler
-        // answers ROOT_UNAVAILABLE and points at shizuku, so the PATH stub
-        // exists either way and the agent gets a typed error instead of
-        // "command not found".
-        NativeOffloadServer.register("android-root-cli", RootOffloadHandler(this))
-        com.openminis.app.offload.RootManager.invalidate()
 
         // T-android-minis-debug-cli: shell-side CLI wrapper around the in-app
         // DebugServer (127.0.0.1:5321) JSON-RPC. DEBUG-only — Release builds

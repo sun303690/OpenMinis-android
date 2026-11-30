@@ -20,6 +20,28 @@ import UIKit
 import os.log
 
 extension AIChatViewModel {
+
+    // MARK: - [T-soul-multi-persona] Per-session persona
+
+    /// Read this chat's persona binding into `soulId`.
+    ///
+    /// Called from `loadSession()` — the same choke point that loads messages —
+    /// so the first prompt built after a switch already sees the right
+    /// persona. A missing / deleted id stays `nil` and resolves to the default
+    /// at render time; nothing here has to sanitise it.
+    func refreshSessionSoulId() async {
+        guard let sessionId else { soulId = nil; return }
+        soulId = await ChatStore.shared.getSoulId(sessionId)
+    }
+
+    /// Bind this chat to a persona (nil = follow the default) and persist it.
+    @MainActor
+    func setSessionSoulId(_ id: String?) async {
+        soulId = id
+        guard let sessionId else { return }
+        await ChatStore.shared.setSoulId(sessionId, soulId: id)
+    }
+
     private var approximateTimeString: String {
         let now = Date()
         if now.timeIntervalSince(_cachedTimeDate) > 3600 {
@@ -53,7 +75,11 @@ extension AIChatViewModel {
         // Personality section from SOUL.md's body. The original wording
         // is preserved inside SystemPromptBuilder.identityTemplate so we
         // don't regress model behavior that depended on it.
-        (helperConfig != nil ? helperIdentitySection : SystemPromptBuilder.identitySection())
+        // [T-soul-multi-persona] The persona is picked per chat, not globally:
+        // `soulId` is this session's binding and nil means "use the default".
+        (helperConfig != nil
+         ? helperIdentitySection
+         : SystemPromptBuilder.identitySection(personaId: soulId))
             + "You should proactively use shell commands to accomplish the user's tasks — installing packages (apk add), "
             + "writing and running scripts, managing files, networking, and any other operations a Linux terminal can perform.\n\n"
             + "Available tools:\n"

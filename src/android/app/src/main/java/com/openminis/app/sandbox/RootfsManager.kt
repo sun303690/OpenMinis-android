@@ -3,6 +3,7 @@ package com.openminis.app.sandbox
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,7 +41,12 @@ sealed class RootfsInstallState {
 class RootfsManager private constructor(private val context: Context) {
 
     val rootfsDir: File = File(context.filesDir, "alpine-rootfs")
-    val prootBinary: File = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
+    // Resolved path to the PRoot executable. Starts as the native-library dir
+    // (auto-extracted from jniLibs), but installProotIfNeeded() may re-point it
+    // to an app-private copy extracted from the bundled asset when extraction
+    // on the device fails.
+    var prootBinary: File = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
+        private set
 
     private val archFile: File get() = File(rootfsDir, ".arch")
 
@@ -160,22 +166,73 @@ class RootfsManager private constructor(private val context: Context) {
     val nativeLibDir: File = File(context.applicationInfo.nativeLibraryDir)
 
     /**
-     * Verify PRoot binary is available in the native library directory.
+     * Verify the PRoot binary (and its loader) are available where Android can
+     * actually execute them.
+     *
+     * On Android 10+ the kernel enforces W^X for `untrusted_app`: a file
+     * labelled `app_data_file` (everything under the app's `files/` dir,
+     * including the extracted Alpine rootfs) can NEVER be executed. The only
+     * executable location is `nativeLibraryDir` — what the installer extracts
+     * from `lib/` in the APK at *install* time (never at app launch). So the
+     * binary MUST live there; if it doesn't, the only remedy is a (re)install,
+     * and a restart is pointless. A pre-Android-10 fallback extracts the
+     * bundled `proot-aarch64` asset into a private dir, since older releases
+     * still permitted executing `app_data_file`.
+     *
+     * We also fail fast if the proot loader (`libproot-loader.so`) is missing:
+     * without it proot launches but the first `execve("/bin/sh")` inside the
+     * rootfs dies with EACCES and every command comes back
+     * "[Shell not running] (exit code: -1)" — a far more confusing symptom
+     * than a missing binary.
      */
     suspend fun installProotIfNeeded() = withContext(Dispatchers.IO) {
-        if (!prootBinary.exists() || !prootBinary.canExecute()) {
-            throw IllegalStateException(
-                "PRoot binary not found at $prootBinary. " +
-                "It should be auto-extracted from jniLibs."
-            )
+        val nativeProot = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
+        val nativeLoader = File(context.applicationInfo.nativeLibraryDir, "libproot-loader.so")
+
+        if (nativeProot.exists() && nativeProot.canExecute()) {
+            prootBinary = nativeProot
+            if (!nativeLoader.exists()) {
+                throw IllegalStateException(
+                    "PRoot loader missing at $nativeLoader. " +
+                    "Reinstall the app — native libraries are only extracted " +
+                    "from the APK at install time (a restart will not fix it)."
+                )
+            }
+            Log.d(TAG, "PRoot binary available at $prootBinary")
+            return@withContext
         }
 
         // No libtalloc staging: deps/build_proot.sh links talloc statically
         // (the binary carries no DT_NEEDED for libtalloc.so), so there is no
-        // shared object to version-rename. Older builds shipped libtalloc.so
-        // in jniLibs and copied it here as libtalloc.so.2.
+        // shared object to version-rename.
 
-        Log.d(TAG, "PRoot binary available at $prootBinary")
+        // Pre-Android 10: app_data_file is still exec-capable, so extracting
+        // the bundled asset into a private dir is a legitimate fallback.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val fallback = File(context.filesDir, "bin/proot")
+            try {
+                fallback.parentFile?.mkdirs()
+                if (!fallback.exists() || !fallback.canExecute() || fallback.length() == 0L) {
+                    context.assets.open(PROOT_ASSET).use { input ->
+                        fallback.outputStream().use { out -> input.copyTo(out) }
+                    }
+                }
+                fallback.setExecutable(true, false)
+                if (fallback.canExecute()) {
+                    prootBinary = fallback
+                    Log.i(TAG, "PRoot binary extracted from assets to $prootBinary (pre-Android 10)")
+                    return@withContext
+                }
+            } catch (_: Throwable) { /* fall through to the install-time error */ }
+        }
+
+        throw IllegalStateException(
+            "PRoot binary not found at $nativeProot. " +
+            "It is auto-extracted from jniLibs only at INSTALL time — a restart " +
+            "will not re-extract it. Reinstall the APK (adb install -r, or " +
+            "uninstall + reinstall) so the native library is unpacked into the " +
+            "app's nativeLibraryDir."
+        )
     }
 
     /**

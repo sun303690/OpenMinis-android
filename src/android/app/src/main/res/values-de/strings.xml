@@ -253,7 +253,6 @@
     <string name="soul_section_preview">Vorschau</string>
     <string name="soul_section_identity">Identität</string>
     <string name="soul_section_personality">Persönlichkeits-Prompt</string>
-    <string name="soul_personality_footer">Wird als Markdown-Text der Datei SOUL.md bearbeitet. Die Längenbegrenzung richtet sich nach der Sprache: Chinesisch höchstens 1600 Zeichen ODER Englisch höchstens 1000 Wörter (die Regel wird nach der überwiegenden Sprache gewählt). Zu lange Texte werden beim Sichern abgelehnt und beim Erstellen des Prompts ignoriert.</string>
     <string name="soul_field_name">Name</string>
     <string name="soul_field_style">Stil</string>
     <string name="soul_field_lang">Sprache</string>
@@ -263,10 +262,8 @@
     <string name="soul_body_placeholder">Beschreiben Sie, wie der Agent sprechen, denken und sich verhalten soll…</string>
     <string name="soul_length_indicator">%1$d Zeichen</string>
     <string name="soul_count_zero">0 Zeichen</string>
-    <string name="soul_count_chars">%1$d / %2$d Zeichen</string>
-    <string name="soul_count_words">%1$d / %2$d Wörter</string>
-    <string name="soul_over_limit_chinese">Grenze überschritten: %1$d / %2$d Zeichen. Chinesisch höchstens %2$d Zeichen oder Englisch höchstens %3$d Wörter.</string>
-    <string name="soul_over_limit_english">Grenze überschritten: %1$d / %2$d Wörter. Chinesisch höchstens %3$d Zeichen oder Englisch höchstens %2$d Wörter.</string>
+    <string name="soul_count_chars">%1$d Zeichen</string>
+    <string name="soul_count_words">%1$d Wörter</string>
     <string name="soul_save">Sichern</string>
     <string name="soul_cancel">Abbrechen</string>
     <string name="soul_ok">OK</string>

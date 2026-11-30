@@ -948,7 +948,15 @@ fun AppNavigation(
             AddProviderScreen(
                 providerRepository = providerRepository,
                 onBack = { navController.safePopBackStack() },
-                onSaved = { navController.safePopBackStack() },
+                // [FIX-261105-open-models-after-save] Land directly on the new
+                // provider's model settings instead of bouncing back to the
+                // list. Pop the add flow so Back from the detail returns to
+                // the provider list, not to a half-finished form.
+                onSaved = { instanceId ->
+                    navController.safeNavigate(Routes.providerDetail(instanceId)) {
+                        popUpTo(Routes.ADD_PROVIDER) { inclusive = true }
+                    }
+                },
             )
         }
 

@@ -254,7 +254,6 @@
     <string name="soul_section_preview">Previzualizare</string>
     <string name="soul_section_identity">Identitate</string>
     <string name="soul_section_personality">Prompt de personalitate</string>
-    <string name="soul_personality_footer">Se editează ca text Markdown al fișierului SOUL.md. Limita de lungime ține cont de limbă: chineză cel mult 1600 de caractere SAU engleză cel mult 1000 de cuvinte (regula se alege după limba dominantă). Conținutul care depășește limita este respins la salvare și ignorat la construirea promptului.</string>
     <string name="soul_field_name">Nume</string>
     <string name="soul_field_style">Stil</string>
     <string name="soul_field_lang">Limbă</string>
@@ -264,10 +263,8 @@
     <string name="soul_body_placeholder">Descrie cum ar trebui să vorbească, să gândească și să se comporte Agentul…</string>
     <string name="soul_length_indicator">%1$d caractere</string>
     <string name="soul_count_zero">0 caractere</string>
-    <string name="soul_count_chars">%1$d / %2$d caractere</string>
-    <string name="soul_count_words">%1$d / %2$d cuvinte</string>
-    <string name="soul_over_limit_chinese">Limita depășită: %1$d / %2$d caractere. Chineză cel mult %2$d caractere sau engleză cel mult %3$d cuvinte.</string>
-    <string name="soul_over_limit_english">Limita depășită: %1$d / %2$d cuvinte. Chineză cel mult %3$d caractere sau engleză cel mult %2$d cuvinte.</string>
+    <string name="soul_count_chars">%1$d caractere</string>
+    <string name="soul_count_words">%1$d cuvinte</string>
     <string name="soul_save">Salvează</string>
     <string name="soul_cancel">Anulează</string>
     <string name="soul_ok">OK</string>

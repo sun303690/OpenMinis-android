@@ -266,7 +266,6 @@
     <string name="soul_section_preview">Előnézet</string>
     <string name="soul_section_identity">Identitás</string>
     <string name="soul_section_personality">Személyiségprompt</string>
-    <string name="soul_personality_footer">A SOUL.md Markdown-törzseként szerkeszthető. A hosszkorlát a nyelvtől függ: kínaiul ≤ 1600 karakter VAGY angolul ≤ 1000 szó (a szabályt a többségi nyelv határozza meg). A korlát feletti szöveget mentéskor elutasítja, a prompt összeállításakor pedig figyelmen kívül hagyja az app.</string>
     <string name="soul_field_name">Név</string>
     <string name="soul_field_style">Stílus</string>
     <string name="soul_field_lang">Nyelv</string>
@@ -276,10 +275,8 @@
     <string name="soul_body_placeholder">Írd le, hogyan szóljon, gondolkodjon és viselkedjen az ügynök…</string>
     <string name="soul_length_indicator">%1$d karakter</string>
     <string name="soul_count_zero">0 karakter</string>
-    <string name="soul_count_chars">%1$d / %2$d karakter</string>
-    <string name="soul_count_words">%1$d / %2$d szó</string>
-    <string name="soul_over_limit_chinese">Korlát felett: %1$d / %2$d karakter. Kínaiul ≤ %2$d karakter vagy angolul ≤ %3$d szó.</string>
-    <string name="soul_over_limit_english">Korlát felett: %1$d / %2$d szó. Kínaiul ≤ %3$d karakter vagy angolul ≤ %2$d szó.</string>
+    <string name="soul_count_chars">%1$d karakter</string>
+    <string name="soul_count_words">%1$d szó</string>
     <string name="soul_save">Mentés</string>
     <string name="soul_cancel">Mégse</string>
     <string name="soul_ok">OK</string>

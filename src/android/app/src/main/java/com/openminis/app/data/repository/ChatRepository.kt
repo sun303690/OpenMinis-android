@@ -28,6 +28,11 @@ class ChatRepository(internal val dao: ChatDao) {
         // [T-p1-delegate-task] Non-null makes this a hidden child session.
         parentSessionId: String? = null,
         parentToolUseId: String? = null,
+        // [T-android-multi-persona] Which persona this chat speaks as. Null =
+        // "follow whatever the default persona is", which is the only value
+        // that made sense before personas existed and stays the right default
+        // for every caller that does not care.
+        personaId: String? = null,
     ): ChatSessionEntity {
         val now = System.currentTimeMillis()
         val session = ChatSessionEntity(
@@ -39,10 +44,24 @@ class ChatRepository(internal val dao: ChatDao) {
             createdAt = now,
             updatedAt = now,
             memoryEnabled = if (memoryEnabled) 1 else 0,
+            personaId = personaId,
         )
         dao.insertSession(session)
         return session
     }
+
+    /**
+     * [T-android-multi-persona] Rebind a session to another persona (null =
+     * follow the default). Not an activity: `updated_at` is left alone so the
+     * session list does not reorder under the user.
+     */
+    suspend fun updatePersonaId(sessionId: String, personaId: String?) {
+        runCatching { dao.updatePersonaId(sessionId, personaId) }
+    }
+
+    /** [T-android-multi-persona] The raw persisted persona id, or null. */
+    suspend fun personaId(sessionId: String): String? =
+        runCatching { dao.getPersonaId(sessionId) }.getOrNull()
 
     suspend fun getSession(id: String): ChatSessionEntity? = dao.getSession(id)
 

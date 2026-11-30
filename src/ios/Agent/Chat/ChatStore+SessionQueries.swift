@@ -464,6 +464,52 @@ extension ChatStore {
         sqlite3_finalize(stmt)
     }
 
+    // MARK: - [T-soul-multi-persona] Per-session persona binding
+
+    /// The persona id this chat is bound to, or nil for "use the default".
+    ///
+    /// Nil is NOT an error state: it is what every pre-existing session has,
+    /// and it deliberately tracks the default afterwards — pinning a copy of
+    /// the default's id at creation time would freeze chats to whichever
+    /// persona happened to be default that day.
+    func getSoulId(_ sessionId: String) -> String? {
+        let sql = "SELECT soul_id FROM sessions WHERE id = ?"
+        var stmt: OpaquePointer?
+        var soulId: String?
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_text(stmt, 1, (sessionId as NSString).utf8String, -1, nil)
+            if sqlite3_step(stmt) == SQLITE_ROW,
+               sqlite3_column_type(stmt, 0) != SQLITE_NULL,
+               let cstr = sqlite3_column_text(stmt, 0) {
+                let raw = String(cString: cstr)
+                // An empty string would resolve to "default" anyway, but
+                // normalising here keeps the column's meaning unambiguous for
+                // anything that reads it directly (sync payloads, debug dumps).
+                soulId = raw.isEmpty ? nil : raw
+            }
+        }
+        sqlite3_finalize(stmt)
+        return soulId
+    }
+
+    /// Bind a chat to a persona. Pass nil to go back to "follow the default".
+    ///
+    /// No `markDirty`: persona bindings are a local concern (only the default
+    /// persona travels over iCloud, and the default is resolved on each
+    /// device), so enqueuing a Session sync record would upload a field no
+    /// peer can act on.
+    func setSoulId(_ sessionId: String, soulId: String?) {
+        let sql = "UPDATE sessions SET soul_id = ? WHERE id = ?"
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            bindOptionalText(stmt, index: 1, value: (soulId?.isEmpty ?? true) ? nil : soulId)
+            sqlite3_bind_text(stmt, 2, (sessionId as NSString).utf8String, -1, nil)
+            sqlite3_step(stmt)
+        }
+        sqlite3_finalize(stmt)
+        NotificationCenter.default.post(name: .sessionDidUpdate, object: sessionId)
+    }
+
     func updateSessionTitle(_ id: String, title: String, category: String? = nil) {
         // PER-SESSION: title/category are this row's own fields. It also bumps
         // updated_at, which reorders — the incremental patch re-sorts, so that

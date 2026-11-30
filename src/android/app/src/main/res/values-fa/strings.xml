@@ -266,7 +266,6 @@
     <string name="soul_section_preview">پیش‌نمایش</string>
     <string name="soul_section_identity">هویت</string>
     <string name="soul_section_personality">پرامپت شخصیت</string>
-    <string name="soul_personality_footer">به‌عنوان متن Markdown فایل SOUL.md ویرایش می‌شود. سقف طول به زبان بستگی دارد: چینی حداکثر ۱۶۰۰ نویسه یا انگلیسی حداکثر ۱۰۰۰ واژه (قاعده بر اساس زبان غالب انتخاب می‌شود). متن‌های بیش از حد هنگام ذخیره رد می‌شوند و هنگام ساخت پرامپت نادیده گرفته می‌شوند.</string>
     <string name="soul_field_name">نام</string>
     <string name="soul_field_style">سبک</string>
     <string name="soul_field_lang">زبان</string>
@@ -276,10 +275,8 @@
     <string name="soul_body_placeholder">توضیح دهید عامل چه لحنی داشته باشد، چگونه فکر و رفتار کند…</string>
     <string name="soul_length_indicator">%1$d نویسه</string>
     <string name="soul_count_zero">۰ نویسه</string>
-    <string name="soul_count_chars">%1$d / %2$d نویسه</string>
-    <string name="soul_count_words">%1$d / %2$d واژه</string>
-    <string name="soul_over_limit_chinese">بیش از حد مجاز: %1$d / %2$d نویسه. چینی حداکثر %2$d نویسه یا انگلیسی حداکثر %3$d واژه.</string>
-    <string name="soul_over_limit_english">بیش از حد مجاز: %1$d / %2$d واژه. چینی حداکثر %3$d نویسه یا انگلیسی حداکثر %2$d واژه.</string>
+    <string name="soul_count_chars">%1$d نویسه</string>
+    <string name="soul_count_words">%1$d واژه</string>
     <string name="soul_save">ذخیره</string>
     <string name="soul_cancel">لغو</string>
     <string name="soul_ok">تأیید</string>

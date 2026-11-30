@@ -129,6 +129,8 @@ import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Terminal
@@ -1008,7 +1010,10 @@ fun ChatScreen(
     // (opened by tapping the navbar thinking badge) is presented. Mirrors iOS
     // AIChatView.showThinkingLevelSheet.
     var showThinkingLevelSheet by remember { mutableStateOf(false) }
+    var showPersonaPicker by remember { mutableStateOf(false) }
     var showAttachMenu by remember { mutableStateOf(false) }
+    // [T-chat-preset-prompts] Preset prompt picker opened from the "+" menu.
+    var showPresetPromptSheet by remember { mutableStateOf(false) }
     var showChatMenu by remember { mutableStateOf(false) }
     // [T-speed-tier] The "Speed ›" submenu, opened from the chat menu.
     var showSpeedMenu by remember { mutableStateOf(false) }
@@ -3078,27 +3083,16 @@ fun ChatScreen(
                                     .padding(horizontal = 4.dp, vertical = 2.dp),
                             )
                             // Model picker subtitle: green dot + group +
-                            // provider/model. Tap opens the model picker —
-                            // separated from the title above so tapping the
-                            // title rows opens the rename sheet instead.
+                            // provider/model. DISPLAY-ONLY since
+                            // [T-android-topbar-declutter]: the model picker and
+                            // thinking controls moved into the composer's "+"
+                            // menu because the old subtitle-owned tap targets
+                            // (title row = picker, badge = thinking) sat too
+                            // close together and misfired constantly.
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    // [T-android-modelpicker-stuck-ripple] Own the
-                                    // interaction source so the press can be
-                                    // released explicitly. Opening the picker
-                                    // sheet puts a modal window over this row, so
-                                    // the pointer's UP never reaches the clickable:
-                                    // Compose emits PressInteraction.Press with no
-                                    // matching Release and the ripple stays lit
-                                    // behind the sheet — still there after the
-                                    // sheet closes, reading as a permanent grey
-                                    // highlight on the title bar.
-                                    .clickable(
-                                        interactionSource = modelPickerInteraction,
-                                        indication = ripple(),
-                                    ) { showModelPicker = true }
                                     .padding(horizontal = 4.dp, vertical = 1.dp),
                             ) {
                                 // Line 1: green dot + the active group OR
@@ -3295,9 +3289,11 @@ fun ChatScreen(
                                                     viewModel.currentModelSupportsReasoning
                                             )
                                         ) {
+                                            // [T-android-topbar-declutter]
+                                            // Display-only; the level sheet is
+                                            // opened from the "+" menu.
                                             ThinkingLevelBadge(
                                                 level = thinkingLevelBadgeState,
-                                                onClick = { showThinkingLevelSheet = true },
                                             )
                                         }
                                     }
@@ -3310,7 +3306,7 @@ fun ChatScreen(
                     // [T-android-tablet-split] See `isTwoPane`.
                     if (!isTwoPane) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                         }
                     } else if (onToggleSidebar != null) {
                         // [T-android-tablet-sidebar-collapse] The slot the back
@@ -3388,7 +3384,7 @@ fun ChatScreen(
                     // iOS: "..." circle button → dropdown menu
                     Box {
                         IconButton(onClick = { showChatMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "More")
+                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.cd_more))
                         }
                         MinisMenu(
                             expanded = showChatMenu,
@@ -5235,11 +5231,26 @@ fun ChatScreen(
                                 // [T-android-retry-badge] "↻ n/3" before "… is thinking"
                                 // while an automatic retry runs; tap lists the retries.
                                 val retryAttempt by viewModel.autoRetryAttempt.collectAsState()
-                                TypingIndicator(
-                                    retryAttempt = retryAttempt,
-                                    retryMax = viewModel.autoRetryMax,
-                                    onRetryBadgeClick = { retrySheetSnapshot = viewModel.retryLog.value },
-                                )
+                                // [FIX-261106-key-pool-all] "切换 Key n/m" while the
+                                // same request walks through the whole key pool.
+                                val keyProgress by viewModel.keySwitchProgress.collectAsState()
+                                androidx.compose.foundation.layout.Column {
+                                    if (keyProgress != null) {
+                                        androidx.compose.material3.Text(
+                                            text = keyProgress.orEmpty(),
+                                            fontSize = 11.sp,
+                                            color = ChatColors.secondaryText,
+                                            modifier = Modifier.padding(
+                                                horizontal = 16.dp, vertical = 2.dp,
+                                            ),
+                                        )
+                                    }
+                                    TypingIndicator(
+                                        retryAttempt = retryAttempt,
+                                        retryMax = viewModel.autoRetryMax,
+                                        onRetryBadgeClick = { retrySheetSnapshot = viewModel.retryLog.value },
+                                    )
+                                }
                             }
                             // [T-android-usage-capsule-time] Same composable the
                             // classic renderer uses, so the two paths cannot drift.
@@ -5669,7 +5680,7 @@ fun ChatScreen(
                             // anchor" for the turn-walk, and keeps this button visually
                             // distinct from the down button's plain chevron.
                             imageVector = Icons.Default.VerticalAlignTop,
-                            contentDescription = "Scroll to previous message",
+                            contentDescription = stringResource(R.string.cd_scroll_previous),
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -5717,7 +5728,7 @@ fun ChatScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Scroll to bottom",
+                            contentDescription = stringResource(R.string.cd_scroll_bottom),
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -7337,7 +7348,7 @@ fun ChatScreen(
                             ) {
                                 Icon(
                                     Icons.Default.Add,
-                                    contentDescription = "Attach",
+                                    contentDescription = stringResource(R.string.cd_attach),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -7346,6 +7357,51 @@ fun ChatScreen(
                                 expanded = showAttachMenu,
                                 onDismissRequest = { showAttachMenu = false },
                             ) {
+                                // [T-android-topbar-declutter] The model picker
+                                // and thinking-level entries moved here from the
+                                // navbar: the top bar's three stacked tap targets
+                                // (title / model line / thinking badge) were too
+                                // crowded and misfired. Same sheets, same state,
+                                // calmer surface.
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.model_picker_title)) },
+                                    leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        showModelPicker = true
+                                    },
+                                )
+                                if (viewModel.availableThinkingLevels.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.thinking_level_sheet_title)) },
+                                        leadingIcon = { Icon(Icons.Default.Psychology, contentDescription = null) },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            showThinkingLevelSheet = true
+                                        },
+                                    )
+                                }
+                                // [T-chat-persona-switch] Switch the active chat's
+                                // persona (Soul) from the "+" menu. Opens a sheet
+                                // listing every persona; selecting one repoints the
+                                // session's identity for the next request.
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chat_switch_persona)) },
+                                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        showPersonaPicker = true
+                                    },
+                                )
+                                // [T-chat-preset-prompts] One-tap prompt library.
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chat_preset_prompts)) },
+                                    leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        showPresetPromptSheet = true
+                                    },
+                                )
                                 // iOS parity: Take Photo / Choose Photos & Videos / Add File
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.chat_attach_take_photo)) },
@@ -8306,6 +8362,25 @@ fun ChatScreen(
         )
     }
 
+    // [T-chat-persona-switch] Persona (Soul) switcher sheet opened from the "+"
+    // menu. Selecting a persona persists it for the session and repoints the chat
+    // header immediately.
+    if (showPersonaPicker) {
+        ChatPersonaPickerSheet(
+            viewModel = viewModel,
+            onDismiss = { showPersonaPicker = false },
+        )
+    }
+
+    // [T-chat-preset-prompts] Picking a preset inserts its full prompt into the
+    // composer (without sending) so it can be edited before the user hits send.
+    if (showPresetPromptSheet) {
+        ChatPresetPromptSheet(
+            onPick = { text -> viewModel.setInputText(text) },
+            onDismiss = { showPresetPromptSheet = false },
+        )
+    }
+
     // Model Picker bottom sheet
     if (showModelPicker) {
         val config by providerRepository.config.collectAsState()
@@ -8585,7 +8660,6 @@ fun ChatScreen(
 @Composable
 private fun ThinkingLevelBadge(
     level: com.openminis.app.data.model.ThinkingLevel,
-    onClick: () -> Unit,
 ) {
     val context = LocalContext.current
     // Secondary grey for icon + label (iOS secondaryText parity) — no accent.
@@ -8597,8 +8671,9 @@ private fun ThinkingLevelBadge(
             .clip(RoundedCornerShape(50))
             // Faint translucent-grey capsule (iOS Color.secondary.opacity(0.10)).
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-            // Own clickable → consumes the tap, opens the thinking sheet.
-            .clickable(onClick = onClick)
+            // [T-android-topbar-declutter] No clickable any more: the badge is
+            // display-only, and the thinking-level sheet opens from the
+            // composer "+" menu instead.
             .padding(horizontal = 5.dp, vertical = 1.dp),
     ) {
         Icon(

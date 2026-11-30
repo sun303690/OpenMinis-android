@@ -1903,7 +1903,7 @@ private fun DualFabRow(
                     ),
                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
             ) {
-                Icon(Icons.Outlined.Forum, contentDescription = "New Chat", tint = Color.White, modifier = Modifier.size(24.dp))
+                Icon(Icons.Outlined.Forum, contentDescription = stringResource(R.string.cd_new_chat), tint = Color.White, modifier = Modifier.size(24.dp))
             }
             DropdownMenu(
                 expanded = showGroupMenu,
@@ -3751,6 +3751,9 @@ internal fun SessionEditSheet(
 ) {
     var title by remember { mutableStateOf(session.title ?: "") }
     var selectedCategory by remember { mutableStateOf(session.category) }
+    // [FIX-261106-i18n] Resolved in the composable scope so the non-composable
+    // onClick lambda below can use it as the blank-title fallback.
+    val untitledLabel = stringResource(R.string.session_untitled)
 
     // [T-android-sessionedit-regenerate-button] When a regeneration run writes a
     // new title/category to the DB, `liveSession` updates — mirror those values
@@ -3777,17 +3780,17 @@ internal fun SessionEditSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                MinisTextButton(onClick = onDismiss) { Text("Cancel") }
+                MinisTextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "Edit Session",
+                    stringResource(R.string.session_edit_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.weight(1f))
                 MinisTextButton(
-                    onClick = { onSave(title.ifBlank { "New Chat" }, selectedCategory) },
-                ) { Text("Save") }
+                    onClick = { onSave(title.ifBlank { untitledLabel }, selectedCategory) },
+                ) { Text(stringResource(R.string.common_save)) }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -3796,7 +3799,7 @@ internal fun SessionEditSheet(
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Title") },
+                label = { Text(stringResource(R.string.common_title)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -3804,7 +3807,7 @@ internal fun SessionEditSheet(
             Spacer(Modifier.height(20.dp))
 
             Text(
-                "Category",
+                stringResource(R.string.session_category),
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(bottom = 8.dp),
             )

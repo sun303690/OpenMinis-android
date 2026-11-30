@@ -306,7 +306,10 @@
     <string name="soul_section_preview">Preview</string>
     <string name="soul_section_identity">Identity</string>
     <string name="soul_section_personality">Personality Prompt</string>
-    <string name="soul_personality_footer">Edited as the Markdown body of SOUL.md. Length cap is language-aware: Chinese ≤ 1600 characters OR English ≤ 1000 words (the rule is picked by the majority language). Over-limit bodies are rejected on save and ignored at prompt-build time.</string>
+    <!-- [T-android-soul-no-limit] There is no length cap any more: a long body
+         is saved as typed and injected into the system prompt verbatim. The
+         counter under the editor is informational only. -->
+    <string name="soul_personality_footer">Edited as the Markdown body of the persona file. There is no length limit — the counter below is only there to give you a sense of size.</string>
     <string name="soul_field_name">Name</string>
     <string name="soul_field_style">Style</string>
     <string name="soul_field_lang">Language</string>
@@ -316,13 +319,30 @@
     <string name="soul_body_placeholder">Describe how the Agent should sound, think, and behave…</string>
     <string name="soul_length_indicator">%1$d characters</string>
     <string name="soul_count_zero">0 chars</string>
-    <string name="soul_count_chars">%1$d / %2$d chars</string>
-    <string name="soul_count_words">%1$d / %2$d words</string>
-    <string name="soul_over_limit_chinese">Over limit: %1$d / %2$d chars. Chinese ≤ %2$d chars or English ≤ %3$d words.</string>
-    <string name="soul_over_limit_english">Over limit: %1$d / %2$d words. Chinese ≤ %3$d chars or English ≤ %2$d words.</string>
+    <string name="soul_count_chars">%1$d chars</string>
+    <string name="soul_count_words">%1$d words</string>
     <string name="soul_save">Save</string>
     <string name="soul_cancel">Cancel</string>
     <string name="soul_ok">OK</string>
+    <!-- [T-android-multi-persona] The persona set: SOUL.md is the default
+         persona, everything else lives in souls/<id>.md. -->
+    <string name="soul_persona_section">Personas</string>
+    <!-- [T-chat-persona-switch] In-chat persona (Soul) switcher -->
+    <string name="chat_switch_persona">Switch Persona</string>
+    <string name="persona_picker_title">Switch Persona</string>
+    <string name="soul_persona_section_footer">Each persona is its own file and keeps its own name, icon and prompt. A chat uses the persona it was started with; new chats use the default. The default persona is the original SOUL.md.</string>
+    <string name="soul_persona_add">Add Persona</string>
+    <string name="soul_persona_default_badge">Default</string>
+    <string name="soul_persona_make_default">Make Default</string>
+    <string name="soul_persona_rename_title">Rename Persona</string>
+    <string name="soul_persona_name_label">Name</string>
+    <string name="soul_persona_delete_title">Delete persona?</string>
+    <string name="soul_persona_delete_body">“%1$s” will be removed. Chats already using it fall back to the default persona.</string>
+    <string name="soul_persona_delete_last_title">Can\'t delete</string>
+    <string name="soul_persona_delete_last_body">At least one persona has to remain — every chat needs an identity to fall back to.</string>
+    <string name="soul_persona_switch_confirm_title">Discard changes?</string>
+    <string name="soul_persona_switch_confirm_body">Opening “%1$s” replaces the fields with its content, and your unsaved edits here will be lost.</string>
+    <string name="soul_persona_switch_confirm">OK, Discard</string>
     <string name="soul_restore_default">Restore Default</string>
     <string name="soul_discard_confirm_title">Discard changes?</string>
     <string name="soul_discard_confirm_body">Your edits to the persona have not been saved.</string>
@@ -842,7 +862,6 @@
          row when system Settings need attention. -->
     <string name="perm_tool_a11y_cli">android-a11y-cli</string>
     <string name="perm_tool_shizuku_cli">android-shizuku-cli</string>
-    <string name="perm_tool_root_cli">android-root-cli</string>
     <string name="perm_section_a11y">Accessibility</string>
     <string name="perm_section_shizuku">Shizuku</string>
     <string name="perm_a11y_section_footer">android-a11y-cli lets the Agent read on-screen UI structure, perform taps and gestures, and watch system events. Both rows below must be set: pick an Agent permission and enable the Accessibility service in system Settings.</string>
@@ -1167,6 +1186,13 @@
     <string name="oauth_callback_access_denied">Authorization was denied on the sign-in page.</string>
     <string name="oauth_callback_error">The sign-in page returned an error: %1$s</string>
     <string name="provider_detail_save_key">Save Key</string>
+    <string name="provider_detail_add_key">Add Key</string>
+    <string name="provider_detail_key_primary">Primary · %s</string>
+    <string name="provider_detail_key_pool_mode">Rotation mode</string>
+    <string name="provider_detail_key_pool_sequential">Sequential</string>
+    <string name="provider_detail_key_pool_random">Random</string>
+    <string name="provider_detail_key_pool_mode_hint">Each request uses one key; rotate so a single key\'s quota or rate limit won\'t stall you.</string>
+    <string name="provider_detail_key_pool_footer">Add several API keys to form a key pool; outgoing requests rotate through them (sequential or random) so one key\'s quota or rate limit won\'t stall you.</string>
     <string name="provider_detail_paste_bearer_token">Paste bearer token</string>
     <string name="provider_detail_save_token">Save Token</string>
     <string name="common_change">Change</string>
@@ -1189,6 +1215,7 @@
     <string name="add_provider_authenticated">Authenticated</string>
     <string name="add_provider_token">Token</string>
     <string name="add_provider_save_provider">Save Provider</string>
+    <string name="add_provider_fetching_models">Fetching models…</string>
     <string name="add_provider_opens_the_provider_s_web_sign_in_flow_af">Opens the provider\'s web sign-in flow. After signing in, the token is captured here automatically.</string>
     <string name="add_provider_signing_in">Signing in…</string>
     <!-- T-android-codex-oauth-dns: shown when token-exchange POST to the
@@ -1314,6 +1341,25 @@
     <string name="add_models_to_group_add_count">Add (%1$d)</string>
     <string name="provider_detail_https_api_example_placeholder">https://api.example.com</string>
     <string name="provider_detail_models_count_header">Models (%1$d)</string>
+    <string name="provider_detail_models_selection_footer">Only selected models are available for chats. Newly fetched models are off by default.</string>
+    <string name="provider_detail_select_all">Select all</string>
+    <string name="provider_detail_select_none">Select none</string>
+    <string name="provider_detail_select_model">Use this model</string>
+    <string name="provider_detail_deselect_model">Stop using this model</string>
+    <string name="provider_detail_self_check_selected">Self-check selected</string>
+    <string name="provider_detail_auto_check_models">Auto-check available models</string>
+    <string name="provider_detail_auto_check_models_subtitle">After fetching or refreshing the model list, probe each model with a real request and auto-check the available ones (unavailable ones are unchecked). Sends one test request per model.</string>
+    <string name="model_entry_enabled_for_use">Enabled for use</string>
+    <string name="model_self_check_title">Model self-check</string>
+    <string name="model_self_check_running">Checking…</string>
+    <string name="model_self_check_pending">Not checked</string>
+    <string name="model_self_check_ok">Available</string>
+    <string name="model_self_check_done">Done</string>
+    <string name="model_self_check_retry">Re-check</string>
+    <string name="model_self_check_summary">%1$d of %2$d available</string>
+    <string name="model_self_check_autosave">Available models are auto-selected, unavailable auto-deselected</string>
+
+
     <string name="provider_detail_delete_provider_confirm">Are you sure you want to delete \"%1$s\"? This cannot be undone.</string>
     <string name="provider_detail_delete_model_confirm">Are you sure you want to delete \"%1$s\"? This action cannot be undone.</string>
     <string name="agent_loop_models_model_count_singular">1 model</string>
@@ -1827,6 +1873,7 @@
     <!-- [T-android-thinking-badge-navbar] Title of the thinking-level sheet opened from the navbar badge. -->
     <string name="thinking_level_sheet_title">Thinking Intensity</string>
     <string name="model_picker_title">Choose Model</string>
+    <string name="model_picker_favorites_title">Favorites</string>
     <string name="model_picker_done">Done</string>
     <string name="model_picker_search_placeholder">Search models</string>
     <string name="model_picker_search_clear">Clear</string>
@@ -2722,4 +2769,80 @@
     <string name="mcp_dcr_registration_unreadable">The registration response could not be read.</string>
     <string name="mcp_dcr_http_status">%1$s returned HTTP %2$d.</string>
     <string name="mcp_dcr_unreadable">%1$s returned data that could not be read.</string>
+
+    <!-- [T-chat-preset-prompts] / [FIX-261106-key-batch-paste] / [FIX-261106-i18n] -->
+    <string name="provider_detail_key_batch_hint">Paste one key, or a batch — one per line, or separated by commas / semicolons</string>
+    <string name="chat_preset_prompts">Preset Prompts</string>
+    <string name="preset_picker_title">Preset Prompts</string>
+    <string name="preset_picker_hint">Tap one to insert the full prompt into the input box — edit it before sending</string>
+    <string name="common_ok">OK</string>
+    <string name="common_loading">Loading…</string>
+    <string name="common_reset">Reset</string>
+    <string name="common_title">Title</string>
+    <string name="common_auto">Auto</string>
+    <string name="common_delete_confirm">Delete %1$s?</string>
+    <string name="browser_ua_default">Default (auto by UA)</string>
+    <string name="browser_custom">Custom</string>
+    <string name="browser_width">Width</string>
+    <string name="browser_height">Height</string>
+    <string name="provider_images_api">Images API</string>
+    <string name="provider_chat">Chat</string>
+    <string name="env_variable">variable</string>
+    <string name="skills_skill_fallback">skill</string>
+    <string name="storage_delete_confirm">This will delete %1$s of files. This action cannot be undone.</string>
+    <string name="session_edit_title">Edit Session</string>
+    <string name="session_untitled">New Chat</string>
+    <string name="browser_web_viewport">Web Viewport</string>
+    <string name="browser_quick_set">Quick Set</string>
+    <string name="tool_live">Live</string>
+    <string name="file_preview_unavailable">Preview not available</string>
+    <string name="session_category">Category</string>
+    <string name="model_group_empty">No models in this group.</string>
+    <string name="model_groups_name_hint">Enter a name for the new model group.</string>
+    <string name="provider_configured">Configured</string>
+    <!-- [T-chat-preset-prompts] preset editor + accessibility labels -->
+    <string name="preset_manage">Manage</string>
+    <string name="preset_done">Done</string>
+    <string name="preset_edit_hint">Long-press a row and drag to reorder, or use the arrows. Tap the pencil to edit.</string>
+    <string name="preset_empty">No presets yet. Tap Add to create one.</string>
+    <string name="preset_add">Add</string>
+    <string name="preset_restore_defaults">Restore defaults</string>
+    <string name="preset_editor_new">New preset</string>
+    <string name="preset_editor_edit">Edit preset</string>
+    <string name="preset_field_emoji">Emoji</string>
+    <string name="preset_field_title">Title</string>
+    <string name="preset_field_subtitle">Subtitle</string>
+    <string name="preset_field_prompt">Prompt text</string>
+    <string name="preset_untitled">Untitled</string>
+    <string name="preset_restore_title">Restore defaults?</string>
+    <string name="preset_restore_message">This removes every custom preset, edit, deletion and order change. The 22 built-in presets come back.</string>
+    <string name="preset_restore_confirm">Restore</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_more">More</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_share">Share</string>
+    <string name="cd_stop">Stop</string>
+    <string name="cd_remove">Remove</string>
+    <string name="cd_selected">Selected</string>
+    <string name="cd_edit_name">Edit name</string>
+    <string name="cd_new_chat">New Chat</string>
+    <string name="cd_play_video">Play video</string>
+    <string name="cd_send">Send</string>
+    <string name="cd_attach">Attach</string>
+    <string name="cd_previous">Previous</string>
+    <string name="cd_next">Next</string>
+    <string name="cd_scroll_previous">Scroll to previous message</string>
+    <string name="cd_scroll_bottom">Scroll to bottom</string>
+    <string name="cd_show_full_summary">Show full summary</string>
+    <string name="cd_image_attachment">Image attachment</string>
+    <string name="cd_withdraw_queued">Withdraw queued message</string>
+    <string name="cd_read_image">Read image</string>
+    <string name="cd_browser_screenshot">Browser screenshot</string>
+    <string name="cd_math">Math: %1$s</string>
+    <string name="cd_network_status">%1$s, %2$s</string>
+    <string name="cd_edit">Edit</string>
+    <string name="cd_delete">Delete</string>
+    <string name="cd_move_up">Move up</string>
+    <string name="cd_move_down">Move down</string>
+    <string name="key_switch_progress">Switching key %1$d/%2$d</string>
 </resources>

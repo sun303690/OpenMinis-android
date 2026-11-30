@@ -98,6 +98,13 @@ enum ModelGroupRouter {
     /// a 403 `OAuth authentication is currently not allowed for this
     /// organization`. The factory would still build a provider for it, but
     /// the request would fail immediately and waste a fallback slot.
+    ///
+    /// [T-model-selection] A member must ALSO be `isSelected` to count as
+    /// available: "available for routing" now means "the user opted into using
+    /// this model", not merely "the catalog listed it and it isn't hidden".
+    /// Models the user has not checked in the provider screen never win a
+    /// fallback race or fill the default group, so a provider that lists 300
+    /// models can't route the user onto one they didn't choose.
     private static func availableEntryIds(group: ModelGroup, store: ProviderConfigStore) -> [String] {
         group.memberEntryIds.filter { entryId in
             guard let entry = store.entry(for: entryId) else {
@@ -106,6 +113,10 @@ enum ModelGroupRouter {
             }
             guard !entry.isHidden else {
                 logger.info("🔀ROUTE filter: entry \(entryId) is hidden")
+                return false
+            }
+            guard entry.isSelected else {
+                logger.info("🔀ROUTE filter: entry \(entryId) is not selected for use")
                 return false
             }
             guard let instance = store.instance(for: entry.providerInstanceId) else {
