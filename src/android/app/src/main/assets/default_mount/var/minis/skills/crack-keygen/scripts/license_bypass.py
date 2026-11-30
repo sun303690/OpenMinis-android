@@ -14,16 +14,25 @@ def patch_android_prefs(db_path: str, table: str = "license") -> dict:
     cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
     tables = [r[0] for r in cur.fetchall()]
     result = {"tables_found": tables}
+    def q(ident: str) -> str:
+        """把标识符按 SQLite 规则加双引号，避免 order/group 这类关键字表名报错。"""
+        return '"' + ident.replace('"', '""') + '"'
+
     for t in tables:
+        # cols 必须与本表绑定：放在 try 外会沿用上一张表的结果，
+        # 轻则 UPDATE 到不存在的列上崩掉，重则把别的表的列名套到本表上。
         try:
-            cur.execute("SELECT * FROM {} LIMIT 1".format(t))
+            cur.execute("SELECT * FROM {} LIMIT 1".format(q(t)))
             cols = [d[0] for d in cur.description]
-            result[t] = {"columns": cols}
-        except:
-            pass
+        except Exception:
+            continue
+        result[t] = {"columns": cols}
         for col in cols:
             if any(kw in col.lower() for kw in ["expir", "valid", "trial", "license", "pro", "premium"]):
-                cur.execute("UPDATE {} SET {} = ?".format(t, col), ("9999-12-31",))
+                try:
+                    cur.execute("UPDATE {} SET {} = ?".format(q(t), q(col)), ("9999-12-31",))
+                except Exception:
+                    continue
                 result.setdefault("patched", []).append("{}.{}".format(t, col))
     conn.commit()
     conn.close()
