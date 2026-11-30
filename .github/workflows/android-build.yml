@@ -100,7 +100,12 @@ jobs:
             --root src/android/app/src/main/assets/default_mount \
             --out  src/android/app/src/main/assets/enc
           echo "enc/ manifest:"
-          cat src/android/app/src/main/assets/enc/manifest.json | head -40
+          # 加密可被跳过（未配置 ASSET_ENCRYPTION_KEY），缺文件不算构建失败
+          if [ -f src/android/app/src/main/assets/enc/manifest.json ]; then
+            head -40 src/android/app/src/main/assets/enc/manifest.json
+          else
+            echo "(no manifest — encryption skipped)"
+          fi
 
       - name: Gradle assembleRelease
         working-directory: src/android

@@ -31,7 +31,7 @@ def load_key() -> bytes:
     env = os.environ.get("OPENMINIS_ASSET_KEY", "")
     if not env:
         print("[encrypt] OPENMINIS_ASSET_KEY 未设置 —— 跳过加密（开发模式，明文直出）")
-        sys.exit(0)
+        return None
     raw = env.strip()
     try: key = base64.b64decode(raw)
     except Exception: key = bytes.fromhex(raw)
@@ -65,6 +65,11 @@ def main():
     out  = Path(ap[ap.index("--out")+1])  if "--out"  in ap else Path("enc")
     out.mkdir(parents=True, exist_ok=True)
     key = load_key()
+    if key is None:
+        # 无密钥：仍写出空 manifest，避免下游步骤 cat 缺文件而中断
+        (out/"manifest.json").write_text("[]\n")
+        print(f"[encrypt] 已写出空 manifest → {out}/manifest.json（未加密，明文直出）")
+        return
 
     manifest = []
     for f in sorted(root.rglob("*")):
