@@ -1309,7 +1309,7 @@ class SkillRepository(private val context: Context) {
         // Stamp carries the source identity: replacing the shared zip is picked up
         // on the next launch even when BUILTIN_SKILLS_VERSION did not change.
         val identity = runCatching {
-            if (source != null) "${source.length}:${source.lastModified()}" else stamp
+            if (source != null) "${source.length()}:${source.lastModified()}" else stamp
         }.getOrDefault(stamp)
         runCatching { marker.writeText("$stamp|$identity") }
         Log.i(TAG, "installBundledSkillPackage: materialized $written/${grouped.size} skills (v$stamp)")
