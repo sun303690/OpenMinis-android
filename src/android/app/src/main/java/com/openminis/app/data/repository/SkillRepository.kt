@@ -57,6 +57,22 @@ class SkillRepository(private val context: Context) {
          * overwritten, so a user's edit always wins over the packaged copy.
          */
         private const val BUILTIN_SKILLS_VERSION = 1
+
+        /**
+         * Skills that must always be reachable by the model. They are written as
+         * [ImportSource.BUNDLED] so skillPromptFragment()'s first priority tier picks
+         * them up regardless of how many bundled skills ship. Installing 1200+ skills
+         * would otherwise leave these competing for the leftover slots by useCount,
+         * i.e. a freshly installed reverse-engineering skill would be invisible until
+         * the user happened to open it by hand.
+         */
+        private val BUILTIN_CORE_SKILL_IDS = setOf(
+            "vip-bypass", "crack-keygen", "alice-crack", "l-license",
+            "eni-license-security", "windows-license-crack", "dma-cardkey-evo-crack",
+            "seagull-license-security", "apk-reverse", "eni-apk-reverse",
+            "reverse-skill-skills-apk-reverse", "re-flow-orchestrator", "re-flow-analyze",
+            "skill-creator",
+        )
         private const val MAX_SKILL_DESC_LENGTH = 200
         private const val RECENT_WINDOW_MS = 7L * 24 * 3600 * 1000
         private const val RECENT_SLOTS = 10
@@ -1248,6 +1264,34 @@ class SkillRepository(private val context: Context) {
     private fun installBundledSkills() {
         installBundledSkillCreator()
         installBundledSkillPackage()
+        // Runs after loadAll(), so a row change here is invisible to the in-memory
+        // list (and therefore to skillPromptFragment) until the next scan.
+        if (ensureCoreSkillPriority() > 0) requestReload("core_skill_priority", force = true)
+    }
+
+    /**
+     * Keeps [BUILTIN_CORE_SKILL_IDS] in the BUNDLED prompt tier. Runs on every start
+     * (unlike the one-shot unpack) because a directory can already exist from an
+     * earlier build that registered it as FILE, and because the user can flip a
+     * skill's source back by re-importing it. Only import_source is touched, so
+     * description/body edits survive.
+     */
+    private fun ensureCoreSkillPriority(): Int {
+        var changed = 0
+        for (coreId in BUILTIN_CORE_SKILL_IDS) {
+            if (!File(skillsDir, coreId).isDirectory) continue
+            runCatching {
+                val values = android.content.ContentValues().apply {
+                    put("import_source", ImportSource.BUNDLED.value)
+                }
+                changed += db.update(
+                    "skills", values,
+                    "id=? AND import_source<>?", arrayOf(coreId, ImportSource.BUNDLED.value),
+                )
+            }.onFailure { Log.w(TAG, "promote core skill $coreId: ${it.message}") }
+        }
+        if (changed > 0) Log.i(TAG, "ensureCoreSkillPriority: promoted $changed skill(s) to BUNDLED")
+        return changed
     }
 
     /** Unpacks [BUILTIN_SKILLS_ASSET] into skillsDir, once per [BUILTIN_SKILLS_VERSION]. */
@@ -1302,7 +1346,30 @@ class SkillRepository(private val context: Context) {
                 }.onFailure { Log.w(TAG, "bundled skill $id/$rel: ${it.message}") }
                     .onSuccess { wroteAny = true }
             }
-            if (wroteAny) written++ else dir.deleteRecursively()
+            if (!wroteAny) { dir.deleteRecursively(); continue }
+            written++
+
+            // Register the on-disk skill. Core skills go in as BUNDLED so they always
+            // win a prompt slot; the rest stay FILE so they surface through useCount
+            // instead of crowding the model's limited skill budget.
+            val md = File(dir, "SKILL.md")
+            val parsed = runCatching { parseSkillMd(md.readText()) }.getOrNull()
+            val isCore = id in BUILTIN_CORE_SKILL_IDS
+            runCatching {
+                insertDb(
+                    Skill(
+                        id = id,
+                        name = parsed?.name ?: id,
+                        description = parsed?.description ?: "",
+                        version = parsed?.version ?: "1.0.0",
+                        importSource = if (isCore) ImportSource.BUNDLED else ImportSource.FILE,
+                        isEnabled = true,
+                        installedAt = System.currentTimeMillis(),
+                        updatedAt = System.currentTimeMillis(),
+                        body = parsed?.body ?: "",
+                    )
+                )
+            }.onFailure { Log.w(TAG, "register bundled skill $id: ${it.message}") }
         }
 
         skillsDir.mkdirs()
